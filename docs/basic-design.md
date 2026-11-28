@@ -96,6 +96,10 @@ NexPinger とは**コードを共有しない**(ライブラリ化も、Hex.pm �
       - GitHub のランナー(amd64)で、`ulimit -n` が 1073741816 の下で測った(2026-11-28)。
         - ピークのメモリ:`--version` 47MB、`check-config` 49MB、`status -q` 50MB、`run`(10 秒)60MB。
         - CPU の時間:276〜324ms。`run` は 10 秒で 578ms。fd を閉じる処理で CPU を食う様子はない。
+      - Raspberry Pi 5(arm64、0.2.0 で問題が起きたホスト)でも測った(2026-11-29)。
+        - ピークのメモリ:`--version` 54MB、`check-config` 52MB、`status -q` 54MB、`run`(10 秒)63MB。
+        - CPU の時間:376〜415ms。`run` は 10 秒で 736ms。
+        - 0.2.0 は、同じホストで `status -q` を1回動かすだけで 2114MB だった。
 
 ### 3.1 プロセスの構成(案)
 
