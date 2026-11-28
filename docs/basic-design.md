@@ -73,6 +73,26 @@ NexPinger とは**コードを共有しない**(ライブラリ化も、Hex.pm �
     - 調べるためにダンプが要るときは、利用者が `ERL_CRASH_DUMP` と `ERL_CRASH_DUMP_SECONDS` を付けて動かす。中に資格情報が入ることを、利用者向けの文書に書く。
     - 既定は、escript の `main/1` の始めに、`ERL_CRASH_DUMP_SECONDS` がなければ `0` を入れて決める(`System.put_env/2`)。VM はダンプを書くときにこの変数を読むので、起動した後に入れても効く。利用者が外から渡した値はそのまま残る。
       - `mix.exs` の `emu_args:` に `-env ERL_CRASH_DUMP_SECONDS 0` と書く案は採らなかった。`-env` は外から渡した値より勝ち、利用者がダンプを書かせられなくなる(2026-10-27 に確かめた)。
+  - **ポートの上限は escript が決める**(`mix.exs` の `emu_args: "+Q 65536"`。0.2.1 から。2026-11-29 に決めた)。
+    - 起きたこと:Raspberry Pi 5(4GB)で 0.2.0 を動かしていたところ、ホストがスワップに追い込まれて応答しなくなり、電源を入れ直すしかなかった(2026-11)。
+      - そのホストの containerd は `LimitNOFILE=infinity` で、コンテナの中の `ulimit -n` は 1073741816 だった。
+      - VM は、`+Q` がなければ、ポートの表の大きさを `ulimit -n` から決める。65536 以下なら 65536、それより大きければ 2 のべき乗に切り上げ、上限は 2^27(2026-11-29 に、手元の OTP で確かめた)。
+      - そのため、VM を起動するたびに約 2GB を取った(`detchi status -q` を1回動かしただけで、cgroup の `memory.peak` が 2114MB)。healthcheck は毎分 VM を起動するので、そのたびに 2GB を取りに行った。`--ulimit nofile=65536:65536` か `+Q 65536` を付けると 56MB になった。
+    - 値の根拠:Detchi が使うポートはわずかで、多く見ても数十。
+      - ポートを使うのは、標準入出力、`inet_gethost`(名前解決)、`snmpm` の UDP(アドレスファミリーごとに1つ)、v3 の engine ID の発見の `gen_udp`(同時に進む機器の数だけ)くらい。
+      - ICMP、TCP、UDP の測定は `:socket`(NIF)で、ファイルは prim_file(NIF)なので、どちらもポートを使わない。`+Q` で `:socket` の fd の数は制限されないので、機器の数は `+Q` に縛られない。
+      - 65536 は、`ulimit -n` が小さいときの VM の既定の値で、0.2.0 が普段の環境で動いていた値と同じ。`+Q 1024` との差は約 1MB しかないので、絞る意味は薄い。
+    - Dockerfile の `ENV ERL_FLAGS` にする案は採らなかった。
+      - 利用者が `ERL_FLAGS` を指定すると、値ごと置き換わって `+Q` が消える。
+      - イメージの外(systemd の `LimitNOFILE=infinity` の下で直接動かす場合、Koitohan が自分のイメージで escript をビルドする場合)では効かない。
+    - 環境変数との重なり方(2026-11-29 に確かめた)
+      - escript の `%%!` の行は、VM のコマンドラインの引数になる。
+      - `ERL_FLAGS` と `ERL_ZFLAGS` はその後に来るので、利用者は `+Q` を変えられる。ほかのオプション(`+S 1` など)だけを書いても、`+Q` は残る。
+      - `ERL_AFLAGS` と `ERL_MAX_PORTS` は前に来るので、escript の値が勝つ。
+    - `--version`、`check-config`、`status`、`run` のどれも 65536 になることを、VM の中で `erlang:system_info(port_limit)` を見て確かめた。
+    - `erl_child_setup`(ポートのプログラムを起動する VM の補助プログラム)には、`+Q` ではなく `ulimit -n` の値が渡る。
+      - 子を起動するときに fd を閉じる処理がこの値まで回るなら、`inet_gethost` を起動するたびに CPU を使う。
+      - イメージのチェック(8 節)では、ホスト名の機器を含めて `run` を動かし、CPU の時間も出す。
 
 ### 3.1 プロセスの構成(案)
 
@@ -793,6 +813,11 @@ targets:
   - arm64 のためにランナーで QEMU を使う。escript は BEAM のコードだけ(Detchi にも依存先にも NIF がない)で、アーキテクチャによらないので、ビルドの段は `FROM --platform=$BUILDPLATFORM` でランナーの上で1回だけ動かす。エミュレーションで動くのは、実行の段の `apk add` だけ。
   - 依存に NIF を持つものを足すときは、この前提が崩れる。ビルドの段を `$BUILDPLATFORM` に固定するのをやめること。
   - ワークフローではテストを動かさない。リリースの前に手元で動かす。ICMP の権限など、ランナーの環境にテストが合うかを確かめていないため。
+  - ただし、イメージのメモリのチェック(`test/image/check-memory.sh`)は、ワークフローで動かす(0.2.1 から)。
+    - `ulimit -n` が巨大な条件(`--ulimit nofile=1073741816:1073741816`)で、`--version`、`check-config`、`status -q`、`run`(10 秒)をコンテナ1つずつで動かす。
+    - それぞれの cgroup の `memory.peak` が 200MB を超えたら失敗にする(3 節の `+Q`)。
+    - コンテナの中の `ulimit -n` が 1073741816 にならないときは、確かめたことにならないので、失敗にする。
+    - `image-check.yml` が PR と main への push で動かす。`docker.yml` も、push の前に同じチェックを動かす。手元でも、Docker があれば `test/image/check-memory.sh <イメージ>` で動かせる。
 - リポジトリに **`Dockerfile`** を置く(2026-11-16 に決めた)。タグを取ってきて `docker build` すれば、そのまま動かせる。
   - 当初は、利用する側(Koitohan など)の Dockerfile がタグから escript をビルドする想定だった。Raspberry Pi で単独で常時動かすことになり、そのたびに Dockerfile を書く手間をなくすため、Detchi の側に置くことにした。利用する側は、これを使っても、自分で書いてもよい。
   - 多段のビルド。前の段(`elixir:1.19-otp-28-alpine`)で escript をビルドし、実行の段(`erlang:28-alpine`)へ写す。escript は ERTS を含まないので、素の Alpine では動かない。どちらのイメージも amd64 と arm64 に対応しているので、Raspberry Pi 5 の上でそのままビルドできる(2026-11-16 に、Raspberry Pi 5 でビルドと動作を確かめた。ビルドは土台のイメージがあれば約 20 秒、イメージは約 90MB)。
@@ -800,6 +825,8 @@ targets:
   - ユーザー `detchi`(**uid 1000**、gid 1000)で動かす(9.1 節、9.2 節)。root で起動して降格する形(9.1 節)は Koitohan の流儀なので、必要なら Koitohan の側のイメージで足す。
   - `/var/lib/detchi` を uid 1000 の持ち物で作っておく。名前付きのボリュームを当てたとき、その持ち主が引き継がれる。
   - **`HEALTHCHECK` は入れない。** 入れるかは利用する側で判断する(9.5 節)。Compose の例には入れる。
+    - 例の間隔は 5 分(0.2.1 から。それまでは 60 秒)。確かめるたびに VM を1つ起動する(約 60MB、起動の CPU も使う)ので、Raspberry Pi には毎分では軽くない。素の Docker は unhealthy でも起動し直さないので、気づくのが遅れても実害は小さい。
+  - Compose の例に `ulimits: nofile: 65536` と `mem_limit` / `memswap_limit: 512m` を入れる(0.2.1 から)。Detchi は `+Q` で自分を守るが(3 節)、コンテナのほかのプログラムが同じ問題に当たることがある。メモリの上限があれば、1つのコンテナがホストを巻き込まない。
   - `.dockerignore` で、ビルドに要るもの(`mix.exs`、`mix.lock`、`lib/`)だけを渡す。`_build`、`deps`、手元でビルドした `detchi` が入らない。
   - Compose の例は、利用者向けの文書(`docs/operation.md`)に置き、ファイルとしては置かない。設定と記録の置き場所は使う人ごとに違うため。
 - 文書
@@ -906,6 +933,8 @@ Koitohan は、Detchi がリリースされたら組み込む予定で、組み�
     - 判定できないときも 1 にするのは、Docker の `HEALTHCHECK` が 0 を healthy、1 を unhealthy とし、2 を予約済み(使わない)としているため。設定が誤っていれば Detchi は動いていないはずなので、意味も合う。
   - 何も書かない。`<data_dir>` がなくても作らない。
   - BEAM をもう1つ起動するが、Raspberry Pi 5 でも 0.47 秒だった(3 節)。Koitohan のタイムアウト(要求1つに 20 秒)に十分に収まる。
+    - メモリは約 60MB。ただし、`ulimit -n` が巨大な環境では、0.2.0 は約 2GB を取った(3 節の `+Q`)。
+    - 頻繁に動かすと、Raspberry Pi には軽くない。Compose の例の間隔は 5 分にしている(8 節)。
   - 同じコマンドを `HEALTHCHECK` にも使える。リポジトリの `Dockerfile` には入れず(8 節)、入れるかは利用する側で判断する。
 
 ### 9.6 テスト

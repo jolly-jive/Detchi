@@ -15,6 +15,7 @@ How to build, run, stop, and watch Detchi.
 - [Checking that Detchi is working](#checking-that-detchi-is-working)
 - [What Detchi writes](#what-detchi-writes)
 - [Running in a container](#running-in-a-container)
+- [Memory and the open-file limit](#memory-and-the-open-file-limit)
 - [Crash dumps](#crash-dumps)
 
 ## Building
@@ -157,15 +158,15 @@ Each release is published on Docker Hub as [`cayenneryo/detchi`](https://hub.doc
 
 | Tag | |
 | --- | --- |
-| `0.2.0` | That release. |
+| `0.2.1` | That release. |
 | `0.2` | The latest release of 0.2. |
 | `latest` | The latest release. |
 
 ```sh
-docker pull cayenneryo/detchi:0.2.0
+docker pull cayenneryo/detchi:0.2.1
 ```
 
-Pin a version (`0.2.0`) rather than `latest`, and upgrade as in [Changing the config, and upgrading](#changing-the-config-and-upgrading): check the config with the new image before switching.
+Pin a version (`0.2.1`) rather than `latest`, and upgrade as in [Changing the config, and upgrading](#changing-the-config-and-upgrading): check the config with the new image before switching.
 
 The image is built from the `Dockerfile` of the repository. To build it yourself:
 
@@ -183,14 +184,14 @@ The image:
 - runs `detchi run` as the user `detchi` (uid 1000, gid 1000);
 - reads the config at `/etc/detchi/detchi.yml`, and writes to `/var/lib/detchi` (the default `data_dir`);
 - has `tzdata`, so `TZ` works;
-- takes the other commands as arguments: `docker run --rm cayenneryo/detchi:0.2.0 --version`.
+- takes the other commands as arguments: `docker run --rm cayenneryo/detchi:0.2.1 --version`.
 
 An example of Compose, with the config and the records in the directory of `compose.yaml`:
 
 ```yaml
 services:
   detchi:
-    image: cayenneryo/detchi:0.2.0   # or detchi, if built yourself
+    image: cayenneryo/detchi:0.2.1   # or detchi, if built yourself
     restart: unless-stopped
     environment:
       TZ: Asia/Tokyo
@@ -201,12 +202,16 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    ulimits:
+      nofile: 65536
+    mem_limit: 512m
+    memswap_limit: 512m
     volumes:
       - ./detchi.yml:/etc/detchi/detchi.yml:ro
       - ./data:/var/lib/detchi
     healthcheck:
       test: ["CMD", "detchi", "status", "-q"]
-      interval: 60s
+      interval: 5m
       timeout: 20s
       start_period: 30s
 ```
@@ -228,12 +233,31 @@ What the settings are for:
 - **`security_opt: no-new-privileges:true`** and **`cap_drop: [ALL]`** work: Detchi needs no setuid and no capabilities.
 - **A user other than root.** The default `net.ipv4.ping_group_range` of Docker allows ICMP sockets for every group. To run as another uid, set `user:`; that uid must then read the config and write the records.
 - **`restart: unless-stopped`** brings Detchi back after a crash. Run `detchi check-config` before a restart: with an error in the config, the container keeps restarting without measuring.
-- **`healthcheck`**: `detchi status -q` exits with 0 when every target is being written to, and 1 otherwise (see [Checking that Detchi is working](#checking-that-detchi-is-working)). It takes about 0.5 seconds on a Raspberry Pi 5. The image has no `HEALTHCHECK` of its own; whether to use one is up to you.
+- **`ulimits: nofile`** and **`mem_limit`** / **`memswap_limit`** keep the container within bounds on a small host. Where Docker or containerd runs with `LimitNOFILE=infinity`, the open-file limit in a container is about a billion; see [Memory and the open-file limit](#memory-and-the-open-file-limit). 512 MB leaves plenty of room: one VM of Detchi takes about 60 MB.
+- **`healthcheck`**: `detchi status -q` exits with 0 when every target is being written to, and 1 otherwise (see [Checking that Detchi is working](#checking-that-detchi-is-working)). Each check starts an Erlang VM of its own (about 0.5 seconds and 60 MB on a Raspberry Pi 5), so the example checks every 5 minutes; with the default 3 retries, a container shows as unhealthy within about 15 minutes. Docker itself does not restart an unhealthy container. The image has no `HEALTHCHECK` of its own; whether to use one is up to you.
 - `docker stop` sends SIGTERM, and Detchi stops within its 10 seconds.
 - The log is on stdout: `docker logs` or `docker compose logs`.
 - Detchi only sends requests out. It opens no port for others to connect to; the SNMP manager receives the answers on a UDP port chosen by the OS.
 
 To use an image of your own, build the escript as in [Building](#building), and run it on an image with Erlang/OTP 28 or later. On Alpine, add the `tzdata` package.
+
+## Memory and the open-file limit
+
+The Erlang VM sizes its table of ports by the open-file limit (`ulimit -n`), up to about 134 million ports. Where that limit is huge, every start of the VM takes gigabytes, whatever it then does.
+
+The limit is huge where Docker or containerd runs with `LimitNOFILE=infinity`, as in the systemd units of some distributions: `ulimit -n` in a container is then 1073741816. Detchi 0.2.0 took about 2 GB there at every start of the VM, `detchi status` included, and so at every `healthcheck`. On a Raspberry Pi with 4 GB, that drove the host into swap until it stopped answering.
+
+Since 0.2.1, the escript sets the limit itself (`+Q 65536`, the default of the VM under a smaller `ulimit -n`), for every command, in a container or not. One VM of Detchi then takes about 60 MB. Detchi needs only a few ports: its probes use sockets, which are not ports, and the number of targets is not bound by this limit.
+
+To check what a container gets:
+
+```sh
+docker run --rm --entrypoint sh cayenneryo/detchi:0.2.1 -c 'ulimit -n'
+```
+
+Still, set `ulimits: nofile` and `mem_limit` as in the Compose example: other programs in a container can have the same problem, and a limit on memory keeps one container from taking the host down.
+
+Options of the Erlang VM can be given in environment variables. `ERL_FLAGS` and `ERL_ZFLAGS` come after the options of the escript, and so can change `+Q`; `ERL_AFLAGS` and `ERL_MAX_PORTS` come before them, and cannot. Other options in `ERL_FLAGS` (`+S 1`, for example) leave `+Q 65536` as it is.
 
 ## Crash dumps
 

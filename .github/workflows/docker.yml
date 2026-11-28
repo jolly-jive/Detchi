@@ -44,6 +44,13 @@ jobs:
             exit 1
           fi
 
+      # As in image-check.yml: an image whose VM takes gigabytes at every
+      # start must not be pushed. Built for the runner only (amd64).
+      - name: Check the memory under a huge ulimit -n
+        run: |
+          docker build -t detchi:check .
+          test/image/check-memory.sh detchi:check
+
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
