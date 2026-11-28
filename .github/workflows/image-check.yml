@@ -29,5 +29,9 @@ jobs:
       - name: Build the image
         run: docker build -t detchi:check .
 
+      # fs.nr_open of the runner is the kernel default (1048576); a host
+      # with systemd and LimitNOFILE=infinity has 1073741816.
       - name: Check the memory under a huge ulimit -n
-        run: test/image/check-memory.sh detchi:check
+        run: |
+          sudo sysctl -w fs.nr_open=1073741816
+          test/image/check-memory.sh detchi:check

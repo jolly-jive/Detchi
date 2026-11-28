@@ -12,13 +12,27 @@
 # LIMIT_MB (200 by default).
 #
 # Needs Docker with cgroup v2, and fs.nr_open of the host at least
-# 1073741816 (systemd sets it so).
+# 1073741816: no process can have a larger `ulimit -n` than that. systemd
+# raises it so; the kernel default is 1048576. To raise it:
+#
+#   sudo sysctl -w fs.nr_open=1073741816
 
 set -eu
 
 image=${1:?usage: $0 IMAGE [LIMIT_MB]}
 limit_mb=${2:-200}
 nofile=1073741816
+
+# Docker runs the containers on this host, unless DOCKER_HOST says
+# otherwise; then this check is skipped, and runc tells.
+if [ -z "${DOCKER_HOST:-}" ] && [ -r /proc/sys/fs/nr_open ]; then
+  nr_open=$(cat /proc/sys/fs/nr_open)
+  if [ "$nr_open" -lt "$nofile" ]; then
+    echo "fs.nr_open is $nr_open, less than $nofile; raise it first:" >&2
+    echo "  sudo sysctl -w fs.nr_open=$nofile" >&2
+    exit 2
+  fi
+fi
 
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

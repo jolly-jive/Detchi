@@ -817,6 +817,9 @@ targets:
     - `ulimit -n` が巨大な条件(`--ulimit nofile=1073741816:1073741816`)で、`--version`、`check-config`、`status -q`、`run`(10 秒)をコンテナ1つずつで動かす。
     - それぞれの cgroup の `memory.peak` が 200MB を超えたら失敗にする(3 節の `+Q`)。
     - コンテナの中の `ulimit -n` が 1073741816 にならないときは、確かめたことにならないので、失敗にする。
+    - ホストの `fs.nr_open` が 1073741816 以上であることが要る。これを超える `ulimit -n` は、どのプロセスにも設定できない(runc が `error setting rlimit type 7: operation not permitted` で止まる)。
+      - systemd のホストでは上がっているが、カーネルの既定は 1048576 で、GitHub のランナーもそうだった(2026-11-29)。
+      - ワークフローでは、チェックの前に `sudo sysctl -w fs.nr_open=1073741816` を動かす。スクリプトは、足りなければ理由を出して止まる。
     - `image-check.yml` が PR と main への push で動かす。`docker.yml` も、push の前に同じチェックを動かす。手元でも、Docker があれば `test/image/check-memory.sh <イメージ>` で動かせる。
 - リポジトリに **`Dockerfile`** を置く(2026-11-16 に決めた)。タグを取ってきて `docker build` すれば、そのまま動かせる。
   - 当初は、利用する側(Koitohan など)の Dockerfile がタグから escript をビルドする想定だった。Raspberry Pi で単独で常時動かすことになり、そのたびに Dockerfile を書く手間をなくすため、Detchi の側に置くことにした。利用する側は、これを使っても、自分で書いてもよい。

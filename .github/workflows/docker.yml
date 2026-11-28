@@ -49,6 +49,7 @@ jobs:
       - name: Check the memory under a huge ulimit -n
         run: |
           docker build -t detchi:check .
+          sudo sysctl -w fs.nr_open=1073741816
           test/image/check-memory.sh detchi:check
 
       - id: meta
