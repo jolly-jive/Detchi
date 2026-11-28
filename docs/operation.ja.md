@@ -15,6 +15,7 @@ Detchi のビルド、起動、停止、見守り方です。
 - [動いているかの確認](#動いているかの確認)
 - [Detchi が書くもの](#detchi-が書くもの)
 - [コンテナで動かす](#コンテナで動かす)
+- [メモリと、開けるファイルの上限](#メモリと開けるファイルの上限)
 - [クラッシュダンプ](#クラッシュダンプ)
 
 ## ビルド
@@ -157,15 +158,15 @@ Detchi に権限は要りません。root も、ケーパビリティも、setui
 
 | タグ | |
 | --- | --- |
-| `0.2.0` | そのリリース。 |
+| `0.2.1` | そのリリース。 |
 | `0.2` | 0.2 の最新のリリース。 |
 | `latest` | 最新のリリース。 |
 
 ```sh
-docker pull cayenneryo/detchi:0.2.0
+docker pull cayenneryo/detchi:0.2.1
 ```
 
-`latest` ではなく版(`0.2.0`)で固定し、[設定の変更と更新](#設定の変更と更新)のとおりに更新してください。切り替える前に、新しいイメージで設定を検査します。
+`latest` ではなく版(`0.2.1`)で固定し、[設定の変更と更新](#設定の変更と更新)のとおりに更新してください。切り替える前に、新しいイメージで設定を検査します。
 
 イメージは、リポジトリの `Dockerfile` からビルドしています。自分でビルドするときは:
 
@@ -183,14 +184,14 @@ docker build -t detchi .
 - ユーザー `detchi`(uid 1000、gid 1000)で `detchi run` を動かします。
 - 設定を `/etc/detchi/detchi.yml` から読み、`/var/lib/detchi`(`data_dir` の既定)に書きます。
 - `tzdata` を含むので、`TZ` が効きます。
-- ほかのコマンドは引数で渡します(`docker run --rm cayenneryo/detchi:0.2.0 --version`)。
+- ほかのコマンドは引数で渡します(`docker run --rm cayenneryo/detchi:0.2.1 --version`)。
 
 Compose の例です。設定と記録は `compose.yaml` のディレクトリに置きます。
 
 ```yaml
 services:
   detchi:
-    image: cayenneryo/detchi:0.2.0   # 自分でビルドしたなら detchi
+    image: cayenneryo/detchi:0.2.1   # 自分でビルドしたなら detchi
     restart: unless-stopped
     environment:
       TZ: Asia/Tokyo
@@ -201,12 +202,16 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    ulimits:
+      nofile: 65536
+    mem_limit: 512m
+    memswap_limit: 512m
     volumes:
       - ./detchi.yml:/etc/detchi/detchi.yml:ro
       - ./data:/var/lib/detchi
     healthcheck:
       test: ["CMD", "detchi", "status", "-q"]
-      interval: 60s
+      interval: 5m
       timeout: 20s
       start_period: 30s
 ```
@@ -228,12 +233,31 @@ docker compose logs -f
 - **`security_opt: no-new-privileges:true`** と **`cap_drop: [ALL]`** でも動きます。Detchi は setuid もケーパビリティも使いません。
 - **root 以外のユーザー**で動きます。Docker の既定の `net.ipv4.ping_group_range` は、どのグループにも ICMP のソケットを許しています。ほかの uid で動かすときは `user:` を書きます。その uid が設定を読め、記録を書ける必要があります。
 - **`restart: unless-stopped`** なら、落ちても起動し直します。再起動の前に `detchi check-config` を動かしてください。設定に誤りがあると、コンテナは何も測らないまま起動し直しを繰り返します。
-- **`healthcheck`**。`detchi status -q` は、すべての機器が書かれ続けていれば終了コード 0、そうでなければ 1 で終わります([動いているかの確認](#動いているかの確認)を参照)。Raspberry Pi 5 で 0.5 秒ほどかかります。イメージ自体には `HEALTHCHECK` を入れていません。使うかは利用する側で決めてください。
+- **`ulimits: nofile`** と **`mem_limit`** / **`memswap_limit`** で、小さなホストでもコンテナを枠の中に収めます。Docker や containerd が `LimitNOFILE=infinity` で動いていると、コンテナの中で開けるファイルの上限は約 10 億になります。[メモリと、開けるファイルの上限](#メモリと開けるファイルの上限)を参照してください。512MB は十分な余裕です。Detchi の VM は1つで約 60MB です。
+- **`healthcheck`**。`detchi status -q` は、すべての機器が書かれ続けていれば終了コード 0、そうでなければ 1 で終わります([動いているかの確認](#動いているかの確認)を参照)。確かめるたびに Erlang の VM を1つ起動します(Raspberry Pi 5 で約 0.5 秒、約 60MB)。そのため、例では 5 分ごとにしています。再試行の既定の 3 回と合わせて、約 15 分以内に unhealthy と表示されます。unhealthy になっても、Docker 自体はコンテナを起動し直しません。イメージ自体には `HEALTHCHECK` を入れていません。使うかは利用する側で決めてください。
 - `docker stop` は SIGTERM を送ります。Detchi はその 10 秒の間に止まります。
 - ログは標準出力にあります。`docker logs` や `docker compose logs` で見られます。
 - Detchi は要求を送り出すだけです。ほかから接続を受けるポートは開きません。SNMP のマネージャーは、OS が選んだ UDP のポートで応答を受けます。
 
 自分のイメージを使うときは、[ビルド](#ビルド)のとおりに escript をビルドし、Erlang/OTP 28 以上のイメージの上で動かしてください。Alpine なら `tzdata` のパッケージを足します。
+
+## メモリと、開けるファイルの上限
+
+Erlang の VM は、開けるファイルの上限(`ulimit -n`)に合わせて、ポートの表の大きさを決めます。上限は約 1 億 3400 万ポートです。`ulimit -n` が巨大だと、VM は起動するたびに、その後で何をするかによらず数 GB のメモリを取ります。
+
+Docker や containerd が `LimitNOFILE=infinity` で動いていると(ディストリビューションによっては systemd のユニットがそうなっています)、コンテナの中の `ulimit -n` は 1073741816 になります。Detchi 0.2.0 は、そこで VM を起動するたびに約 2GB を取りました。`detchi status` も同じなので、`healthcheck` のたびに取ることになります。4GB の Raspberry Pi では、これでホストがスワップに追い込まれ、応答しなくなりました。
+
+0.2.1 からは、escript が自分で上限を決めます(`+Q 65536`。`ulimit -n` が小さいときの VM の既定の値です)。すべてのコマンドに効き、コンテナの外で動かしても効きます。Detchi の VM は1つで約 60MB になります。Detchi が使うポートはわずかです。測定はソケットを使い、ソケットはポートではないので、機器の数はこの上限に縛られません。
+
+コンテナの中の上限は、次のように確かめられます。
+
+```sh
+docker run --rm --entrypoint sh cayenneryo/detchi:0.2.1 -c 'ulimit -n'
+```
+
+それでも、Compose の例のとおりに `ulimits: nofile` と `mem_limit` を書いてください。コンテナの中のほかのプログラムにも同じ問題が起こりえます。また、メモリの上限があれば、1つのコンテナがホストを巻き込んで止めることはなくなります。
+
+Erlang の VM のオプションは、環境変数でも渡せます。`ERL_FLAGS` と `ERL_ZFLAGS` は escript のオプションより後に来るので、`+Q` を変えられます。`ERL_AFLAGS` と `ERL_MAX_PORTS` は前に来るので、変えられません。`ERL_FLAGS` にほかのオプション(たとえば `+S 1`)を書いても、`+Q 65536` はそのまま残ります。
 
 ## クラッシュダンプ
 

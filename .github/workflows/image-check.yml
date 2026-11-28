@@ -1,0 +1,37 @@
+# Build the container image and check that its VM stays small where
+# `ulimit -n` is huge (test/image/check-memory.sh; docs/basic-design.md, 8).
+# The release workflow (docker.yml) runs the same check before it pushes.
+
+name: Image check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build -t detchi:check .
+
+      # fs.nr_open of the runner is the kernel default (1048576); a host
+      # with systemd and LimitNOFILE=infinity has 1073741816.
+      - name: Check the memory under a huge ulimit -n
+        run: |
+          sudo sysctl -w fs.nr_open=1073741816
+          test/image/check-memory.sh detchi:check

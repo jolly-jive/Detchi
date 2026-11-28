@@ -41,6 +41,13 @@ defmodule Detchi.EscriptTest do
     assert {"", 0} = detchi(["status", "-q"], config)
   end
 
+  # Without +Q, the VM sizes its port table by `ulimit -n`: about 2 GB
+  # under LimitNOFILE=infinity (docs/basic-design.md, 3).
+  test "the escript sets the port limit of the VM" do
+    [_shebang, _comment, emu_args | _] = @escript |> File.read!() |> String.split("\n", parts: 4)
+    assert emu_args =~ ~r/^%%!.* \+Q 65536( |$)/
+  end
+
   test "a usage error exits with 2" do
     assert {"Usage: detchi <command>" <> _, 2} = detchi(["bogus"], @sample)
   end
