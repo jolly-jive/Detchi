@@ -105,7 +105,7 @@ Detchi logs to stdout, one line per message with the time and the level:
 What is logged:
 
 - warnings of the config, at startup,
-- lines that cannot be written (`dropping lines`), and when they can be written again (`writing again`),
+- lines that cannot be written, or are dropped while writing has stalled (`dropping lines`), and when they can be written again (`writing again`),
 - record files that cannot be compressed or deleted (they are tried again later),
 - the details of `internal` errors of probes.
 

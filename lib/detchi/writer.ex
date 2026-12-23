@@ -14,8 +14,15 @@ defmodule Detchi.Writer do
   be written again, a `dropped` line comes first, with the count and the
   range of `ts` of the dropped lines.
 
+  A Writer stuck on a disk that neither writes nor fails would let its
+  mailbox grow without bound. So a probe does not send a measurement
+  line while the Writer has `queue_limit/0` messages or more waiting
+  (`write/4` returns `:behind`); it counts the line itself, and hands
+  the count over with the next line it sends. The Writer adds it to its
+  own, and one `dropped` line tells both.
+
   On shutdown, a `stop` line is written with the number of requests the
-  probes cut off (`abandoned/2`). The probes stop before the Writer, as
+  probes cut off (`abandoned/3`). The probes stop before the Writer, as
   the Writer comes first in the target's `rest_for_one` supervisor.
   """
 
@@ -31,6 +38,14 @@ defmodule Detchi.Writer do
   # Added to the longest timeout of the target to give the time a file of
   # a past date is kept open.
   @grace_margin_ms 10_000
+
+  # Messages waiting for the Writer from which probes drop their lines.
+  # A Writer that is not stuck takes each in microseconds, so the queue
+  # is this long only when a write blocks; a line takes up to a few KB.
+  @queue_limit 1000
+
+  @typedoc "Lines dropped: `{count, first_ts, last_ts}`, or nil for none."
+  @type dropped :: {pos_integer(), integer(), integer()} | nil
 
   @type option ::
           {:target, Target.t()}
@@ -76,9 +91,39 @@ defmodule Detchi.Writer do
   @doc """
   Writes a measurement line. `record` is a measurement as
   `Detchi.Record.encode/2` takes it, with `ts` and without `target`.
+  `dropped` is the lines the caller dropped before, written with the
+  Writer's own in a `dropped` line.
+
+  Returns `:behind`, without sending anything, if the Writer has
+  `queue_limit` messages or more waiting. The caller is to add the line
+  to its dropped lines with `tally/2`, and send them with a later line.
   """
-  @spec write(GenServer.server(), map()) :: :ok
-  def write(writer, %{ts: _, protocol: _} = record), do: GenServer.cast(writer, {:write, record})
+  @spec write(GenServer.server(), map(), dropped(), pos_integer()) :: :ok | :behind
+  def write(writer, %{ts: _, protocol: _} = record, dropped \\ nil, queue_limit \\ @queue_limit) do
+    if behind?(writer, queue_limit),
+      do: :behind,
+      else: GenServer.cast(writer, {:write, record, dropped})
+  end
+
+  # A Writer that is not running is not behind: the cast is lost, as the
+  # Writer is being restarted, and the probes with it.
+  defp behind?(writer, queue_limit) do
+    with pid when is_pid(pid) <- GenServer.whereis(writer),
+         {:message_queue_len, len} <- Process.info(pid, :message_queue_len) do
+      len >= queue_limit
+    else
+      _ -> false
+    end
+  end
+
+  @doc "The number of messages waiting at which `write/4` returns `:behind` by default."
+  @spec queue_limit() :: pos_integer()
+  def queue_limit, do: @queue_limit
+
+  @doc "Adds a line with `ts` to dropped lines."
+  @spec tally(dropped(), integer()) :: dropped()
+  def tally(nil, ts), do: {1, ts, ts}
+  def tally({count, first_ts, last_ts}, ts), do: {count + 1, min(first_ts, ts), max(last_ts, ts)}
 
   @doc """
   Writes an event line that others report: `resolve_failed` and
@@ -93,11 +138,12 @@ defmodule Detchi.Writer do
 
   @doc """
   Adds to the number of requests cut off without waiting for the result,
-  written in the `stop` line. A probe calls this as it stops.
+  written in the `stop` line, and hands over the lines the caller
+  dropped (as `write/4` takes them). A probe calls this as it stops.
   """
-  @spec abandoned(GenServer.server(), non_neg_integer()) :: :ok
-  def abandoned(writer, count) when is_integer(count) and count >= 0,
-    do: GenServer.call(writer, {:abandoned, count})
+  @spec abandoned(GenServer.server(), non_neg_integer(), dropped()) :: :ok
+  def abandoned(writer, count, dropped \\ nil) when is_integer(count) and count >= 0,
+    do: GenServer.call(writer, {:abandoned, count, dropped})
 
   @doc "The path of the record file of a target for a date (`YYYY-MM-DD`)."
   @spec path(Path.t(), String.t(), String.t()) :: Path.t()
@@ -127,8 +173,12 @@ defmodule Detchi.Writer do
       # Lines of this date and earlier are not written: the files are
       # closed, or, before the Writer started, left to the Housekeeper.
       closed_through: started |> Date.add(-1) |> to_string(),
-      # nil, or {count, first_ts, last_ts} of the lines not written yet.
+      # The lines not written yet, as dropped().
       dropped: nil,
+      # Whether the Writer has failed to write since it last wrote
+      # `dropped`; it logs when it starts failing. `dropped` may also hold
+      # lines the probes dropped, without the Writer failing.
+      failing: false,
       abandoned: 0
     }
 
@@ -146,13 +196,15 @@ defmodule Detchi.Writer do
     {:reply, :ok, put_line(state, now(state), record, false)}
   end
 
-  def handle_call({:abandoned, count}, _from, state),
-    do: {:reply, :ok, %{state | abandoned: state.abandoned + count}}
+  def handle_call({:abandoned, count, dropped}, _from, state) do
+    state = %{state | abandoned: state.abandoned + count}
+    {:reply, :ok, add_dropped(state, dropped)}
+  end
 
   @impl true
-  def handle_cast({:write, record}, state) do
+  def handle_cast({:write, record, dropped}, state) do
     {ts, record} = Map.pop!(record, :ts)
-    {:noreply, put_line(state, ts, record)}
+    {:noreply, state |> add_dropped(dropped) |> put_line(ts, record)}
   end
 
   def handle_cast({:event, event, fields}, state) do
@@ -207,20 +259,25 @@ defmodule Detchi.Writer do
     case append(state, now(state), record, true) do
       {:ok, state} ->
         Logger.info("#{state.target}: writing again; #{count} dropped")
-        %{state | dropped: nil}
+        %{state | dropped: nil, failing: false}
 
       {:error, _, state} ->
         state
     end
   end
 
-  defp drop(%{dropped: nil} = state, ts, reason) do
-    Logger.error("#{state.target}: dropping lines: #{describe(reason)}")
-    %{state | dropped: {1, ts, ts}}
+  defp drop(state, ts, reason) do
+    if not state.failing,
+      do: Logger.error("#{state.target}: dropping lines: #{describe(reason)}")
+
+    %{state | dropped: tally(state.dropped, ts), failing: true}
   end
 
-  defp drop(%{dropped: {count, first_ts, last_ts}} = state, ts, _),
-    do: %{state | dropped: {count + 1, min(first_ts, ts), max(last_ts, ts)}}
+  defp add_dropped(state, nil), do: state
+  defp add_dropped(%{dropped: nil} = state, dropped), do: %{state | dropped: dropped}
+
+  defp add_dropped(%{dropped: {count, first_ts, last_ts}} = state, {more, first, last}),
+    do: %{state | dropped: {count + more, min(first_ts, first), max(last_ts, last)}}
 
   defp describe({:closed, date}), do: "the file of #{date} is closed"
   defp describe({path, errno}), do: "cannot write #{path} (#{errno})"
