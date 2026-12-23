@@ -27,6 +27,11 @@ defmodule Detchi.CLI.Run do
 
     case Config.load(path) do
       {:ok, config, warnings} ->
+        # Until logger is started, the default handler of kernel drops
+        # the events of Elixir's Logger (domain [:elixir]), and the
+        # escript starts nothing before main/1. It is started as
+        # permanent, as starting :detchi would.
+        {:ok, _} = Application.ensure_all_started(:logger, :permanent)
         Enum.each(warnings, &Logger.warning(Issue.format(&1, path)))
 
         with :ok <- check_icmp(config),
