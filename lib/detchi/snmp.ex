@@ -57,9 +57,10 @@ defmodule Detchi.Snmp do
         }
 
   @doc """
-  Writes the config files of the manager to `<tmp_dir>/detchi-<OS pid>`
-  and puts the config of the manager in the environment of `snmp`, to be
-  started next. Returns the directory, to be removed on stop.
+  Writes the config files of the manager to a new directory
+  `<tmp_dir>/detchi-<OS pid>-<random>`, of mode 0700, and puts the config
+  of the manager in the environment of `snmp`, to be started next.
+  Returns the directory, to be removed on stop.
 
   The manager listens on a port the OS chooses, and accepts messages up
   to 65535 bytes; agents answer `tooBig` to requests whose replies are
@@ -70,7 +71,8 @@ defmodule Detchi.Snmp do
   """
   @spec configure(Path.t()) :: {:ok, Path.t()} | {:error, String.t()}
   def configure(tmp_dir) do
-    dir = Path.join(tmp_dir, "detchi-#{System.pid()}")
+    random = Base.encode32(:crypto.strong_rand_bytes(10), case: :lower, padding: false)
+    dir = Path.join(tmp_dir, "detchi-#{System.pid()}-#{random}")
     db_dir = Path.join(dir, "db")
     conf = String.to_charlist(dir)
 
@@ -84,7 +86,7 @@ defmodule Detchi.Snmp do
       :snmpm_conf.manager_entry(:max_message_size, @max_message_size)
     ]
 
-    with _ <- File.rm_rf(dir),
+    with :ok <- mkdir_private(dir),
          :ok <- mkdir(db_dir),
          :ok <- write(:manager, fn -> :snmpm_conf.write_manager_config(conf, entries) end),
          :ok <- write(:users, fn -> :snmpm_conf.write_users_config(conf, []) end),
@@ -120,8 +122,26 @@ defmodule Detchi.Snmp do
   defp family({_, _, _, _}), do: :inet
   defp family({_, _, _, _, _, _, _, _}), do: :inet6
 
+  # In a shared temporary directory, a directory or a symlink that
+  # another user made ahead at the name would have the manager write
+  # where they chose. So the name cannot be guessed, and mkdir fails if
+  # anything is there already. The umask may leave the directory open to
+  # the group until chmod, so it must still be empty after it.
+  @doc false
+  @spec mkdir_private(Path.t()) :: :ok | {:error, String.t()}
+  def mkdir_private(dir) do
+    with :ok <- File.mkdir(dir),
+         :ok <- File.chmod(dir, 0o700),
+         {:ok, []} <- File.ls(dir) do
+      :ok
+    else
+      {:ok, _} -> {:error, "cannot create #{dir} (something was put in it)"}
+      {:error, errno} -> {:error, "cannot create #{dir} (#{errno})"}
+    end
+  end
+
   defp mkdir(dir) do
-    case File.mkdir_p(dir) do
+    case File.mkdir(dir) do
       :ok -> :ok
       {:error, errno} -> {:error, "cannot create #{dir} (#{errno})"}
     end

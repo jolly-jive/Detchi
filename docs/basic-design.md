@@ -338,7 +338,9 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
   - 標準の仕組みとして、RFC 2863 の `ifCounterDiscontinuityTime` もある。
 - `snmpm` の使い方(2026-10-24 に、手元に立てた OTP の `snmpa` を相手に確かめた)
   - マネージャーは、設定のファイル(`manager.conf` など)と、書き込める `db_dir` を要る。`detchi run` の起動のときに、一時ディレクトリ(`System.tmp_dir!/0`。`TMPDIR` か `/tmp`)へ書き出してから `snmp` を起動する(9.1 節)。マネージャーのポートは 0(OS に選ばせる)にする。
-    - 書き出す先は `<一時ディレクトリ>/detchi-<OS の pid>/`。起動のたびに作り直し、止まるとき(`Application.stop/1`)に消す。同じホストで Detchi を2つ動かしてもぶつからない。書けなければ、理由を標準エラー出力に出して、終了コード 1 で止まる。
+    - 書き出す先は `<一時ディレクトリ>/detchi-<OS の pid>-<乱数>/`。起動のたびに新しく作り、止まるとき(`Application.stop/1`)に消す。同じホストで Detchi を2つ動かしてもぶつからない。書けなければ、理由を標準エラー出力に出して、終了コード 1 で止まる。
+      - 共有の `/tmp` で、ほかのユーザーが同じ名前のディレクトリやシンボリックリンクを先に作っておくと、マネージャーのファイルを好きな場所へ書かせられる。そのため、名前に乱数(80 ビット)を入れて予測できなくし、既に何かあれば作らずに失敗させ(`mkdir`。`mkdir_p` ではない)、0700 にする。umask によっては `chmod` までグループが書けるので、`chmod` の後に空であることも確かめる。
+      - 以前は `detchi-<OS の pid>` を消してから作り直していた。コンテナでは pid がいつも同じなので、SIGKILL などで残ったディレクトリも次の起動で片付いた。乱数の名前ではそれが片付かず、残る(数 KB ずつ)。`/tmp` を tmpfs にしていれば、コンテナを作り直すときに消える。
   - **マネージャーは IPv4 と IPv6 の両方で待ち受ける**(`manager.conf` の `transports`)。`address` で1つだけ書くと IPv4 だけになり、IPv6 の機器には送れない(`snmpm_net_if` が `Can not find transport` をログに出し、`timeout` になる)。機器を登録するときも、アドレスの族に合わせて `tdomain`(`transportDomainUdpIpv4` か `transportDomainUdpIpv6`)を渡す。渡さないと IPv6 のアドレスは `bad_address` で断られる(2026-10-27 に確かめた)。
     - IPv6 は、起動のときに UDP のソケットを `[::]:0` に bind できたときだけ待ち受ける。IPv6 のないホストでも `snmp` が起動できるように。待ち受けていない族の機器の行は `internal` にする(`snmpm` に送らせると、ログを出して `timeout` になり、機器が応答しないのと区別できないため)。
   - **SNMP の行の `addr` と `port` は、`sync_get2` の直前に `snmpm:agent_info/2`(`taddress`)で読む。** 表のアドレス(3.1 節)は、測るかどうかの判断にだけ使う。Resolver は `snmpm` に登録してから表に入れるので、その間に測ると、表の古いアドレスを書いて新しいアドレスへ送ることになるため。

@@ -67,6 +67,7 @@ defmodule Detchi.SnmpTest do
   # the manager configured by Detchi.Snmp (docs/basic-design.md, 9.6).
   setup_all do
     dir = Path.join(System.tmp_dir!(), "detchi-snmp-test-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
     {:ok, manager_dir} = Snmp.configure(dir)
     port = free_port()
     agent_dir = Path.join(dir, "agent")
@@ -183,9 +184,35 @@ defmodule Detchi.SnmpTest do
 
   describe "configure/1" do
     test "writes the config of the manager to a directory of its own", ctx do
-      assert Path.basename(ctx.manager_dir) == "detchi-#{System.pid()}"
+      assert Path.basename(ctx.manager_dir) =~ ~r/\Adetchi-#{System.pid()}-[a-z2-7]{16}\z/
+      assert Bitwise.band(File.stat!(ctx.manager_dir).mode, 0o777) == 0o700
       assert File.exists?(Path.join(ctx.manager_dir, "manager.conf"))
       assert Keyword.fetch!(Application.fetch_env!(:snmp, :manager), :restart_type) == :permanent
+    end
+  end
+
+  describe "mkdir_private/1" do
+    @describetag :tmp_dir
+
+    test "makes a directory of mode 0700", %{tmp_dir: tmp_dir} do
+      dir = Path.join(tmp_dir, "new")
+      assert Snmp.mkdir_private(dir) == :ok
+      assert Bitwise.band(File.stat!(dir).mode, 0o777) == 0o700
+    end
+
+    test "fails on a directory there already, and leaves it", %{tmp_dir: tmp_dir} do
+      dir = Path.join(tmp_dir, "there")
+      File.mkdir!(dir)
+      File.write!(Path.join(dir, "manager.conf"), "theirs")
+      assert Snmp.mkdir_private(dir) == {:error, "cannot create #{dir} (eexist)"}
+      assert File.read!(Path.join(dir, "manager.conf")) == "theirs"
+    end
+
+    test "fails on a symlink there already", %{tmp_dir: tmp_dir} do
+      dir = Path.join(tmp_dir, "link")
+      File.mkdir!(Path.join(tmp_dir, "target"))
+      File.ln_s!("target", dir)
+      assert Snmp.mkdir_private(dir) == {:error, "cannot create #{dir} (eexist)"}
     end
   end
 
