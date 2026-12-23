@@ -80,6 +80,8 @@ defmodule Detchi.EscriptTest do
     try do
       assert receive_until(port, "", "[warning]") =~
                "#{config}:5:66: warning: targets[0].probes[0].interval: interval is shorter than 8s"
+
+      wait_started(dir)
     after
       System.cmd("kill", ["-TERM", Integer.to_string(os_pid)])
     end
@@ -102,19 +104,64 @@ defmodule Detchi.EscriptTest do
     end
   end
 
+  # Waits until the Writer of target t has made its file, so that the
+  # application has (all but) started: SIGTERM while run is still
+  # starting is not what these tests are about. Fails after 10 seconds.
+  defp wait_started(dir, tries \\ 200) do
+    cond do
+      Path.wildcard(Path.join(dir, "data/t/*.jsonl")) != [] ->
+        :ok
+
+      tries == 0 ->
+        flunk("no record file in #{dir}/data/t")
+
+      true ->
+        Process.sleep(50)
+        wait_started(dir, tries - 1)
+    end
+  end
+
+  # No ICMP probes: run does not start without ICMP sockets, and a tag
+  # would not keep these tests out, since `--include escript` wins over
+  # an exclusion of :icmp (test/test_helper.exs). SNMP, which starts
+  # snmpm, is kept.
   for signal <- ["TERM", "HUP"] do
-    test "run keeps running and exits with 0 on SIG#{signal}" do
+    @tag :tmp_dir
+    test "run keeps running and exits with 0 on SIG#{signal}", %{tmp_dir: dir} do
+      config = Path.join(dir, "detchi.yml")
+
+      File.write!(config, """
+      data_dir: #{dir}/data
+      credentials:
+        v2c: { version: v2c, community: "s3cr3t-community" }
+      targets:
+        - name: t
+          host: 192.0.2.1
+          snmp: { credential: v2c }
+          probes:
+            - { name: ssh, protocol: tcp, port: 22 }
+            - { name: uptime, protocol: snmp, oids: [1.3.6.1.2.1.1.3.0] }
+      """)
+
       port =
         Port.open({:spawn_executable, @escript}, [
           :binary,
           :exit_status,
           :stderr_to_stdout,
           args: ["run"],
-          env: [{~c"DETCHI_CONFIG", String.to_charlist(@sample)}]
+          env: [{~c"DETCHI_CONFIG", String.to_charlist(config)}]
         ])
 
       {:os_pid, os_pid} = Port.info(port, :os_pid)
-      refute_receive {^port, {:exit_status, _}}, 2_000
+
+      try do
+        wait_started(dir)
+        refute_receive {^port, {:exit_status, _}}, 2_000
+      rescue
+        error ->
+          System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
+          reraise error, __STACKTRACE__
+      end
 
       {_, 0} = System.cmd("kill", ["-#{unquote(signal)}", Integer.to_string(os_pid)])
       assert_receive {^port, {:exit_status, 0}}, 10_000

@@ -1,0 +1,50 @@
+# Run `mix test`, the escript tests included, on the Erlang and Elixir of
+# the image (the Dockerfile), on pull requests and pushes to main
+# (docs/basic-design.md, 8).
+
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The versions of the build stage of the Dockerfile.
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "28"
+          elixir-version: "1.19"
+
+      # The ICMP tests need unprivileged ICMP sockets. CI is set here, so
+      # test/test_helper.exs does not leave them out when the sockets
+      # cannot be opened: they fail instead.
+      - name: Allow unprivileged ICMP sockets
+        run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+
+      - name: Get the dependencies
+        run: mix deps.get
+
+      # The :network tests need a first router that sends Time Exceeded,
+      # and a timeout to TEST-NET-1; the network of a hosted runner is
+      # not ours to count on. They run where the tests are run by hand.
+      - name: Run the tests
+        run: mix test --include escript --exclude network

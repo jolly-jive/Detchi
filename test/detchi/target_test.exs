@@ -90,6 +90,7 @@ defmodule Detchi.TargetTest do
     wait_until(fn -> match?([{"core1", pid}] when pid != old, writers(ctx)) end)
   end
 
+  @tag :icmp
   test "the probes measure through the Writer, and count what they cut off in stop", ctx do
     target = %Target{
       name: "lo",
