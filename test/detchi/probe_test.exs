@@ -217,7 +217,9 @@ defmodule Detchi.ProbeTest do
         attempt
       end)
 
-    assert [_] = Regex.scan(~r/dropping lines/, log)
+    # The log also holds what other async tests log at the same time
+    # (the Writers of WriterTest drop lines too), so count only the Probe's.
+    assert [_] = Regex.scan(~r{core1/ping: dropping lines}, log)
     assert log =~ "core1/ping: dropping lines: the Writer has 2 or more messages waiting"
 
     :sys.resume(ctx.writer)
