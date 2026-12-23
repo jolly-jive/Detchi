@@ -52,6 +52,56 @@ defmodule Detchi.EscriptTest do
     assert {"Usage: detchi <command>" <> _, 2} = detchi(["bogus"], @sample)
   end
 
+  # The escript starts nothing before main/1, and the events of Elixir's
+  # Logger are dropped until logger is started (docs/basic-design.md, 4.1).
+  @tag :tmp_dir
+  test "run logs the warnings of the config at start", %{tmp_dir: dir} do
+    config = Path.join(dir, "detchi.yml")
+
+    File.write!(config, """
+    data_dir: #{dir}/data
+    targets:
+      - name: t
+        host: 127.0.0.1
+        probes: [{ name: ntp, protocol: udp, service: ntp, interval: 2s }]
+    """)
+
+    port =
+      Port.open({:spawn_executable, @escript}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["run"],
+        env: [{~c"DETCHI_CONFIG", String.to_charlist(config)}]
+      ])
+
+    {:os_pid, os_pid} = Port.info(port, :os_pid)
+
+    try do
+      assert receive_until(port, "", "[warning]") =~
+               "#{config}:5:66: warning: targets[0].probes[0].interval: interval is shorter than 8s"
+    after
+      System.cmd("kill", ["-TERM", Integer.to_string(os_pid)])
+    end
+
+    assert_receive {^port, {:exit_status, 0}}, 10_000
+  end
+
+  # Collects the output of the port until a full line containing `text`
+  # has come, or fails after 5 seconds.
+  defp receive_until(port, acc, text) do
+    receive do
+      {^port, {:data, data}} ->
+        acc = acc <> data
+
+        if acc |> String.split("\n") |> Enum.drop(-1) |> Enum.any?(&(&1 =~ text)),
+          do: acc,
+          else: receive_until(port, acc, text)
+    after
+      5_000 -> flunk("no line with #{inspect(text)} in #{inspect(acc)}")
+    end
+  end
+
   for signal <- ["TERM", "HUP"] do
     test "run keeps running and exits with 0 on SIG#{signal}" do
       port =
