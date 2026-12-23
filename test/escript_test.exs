@@ -80,6 +80,8 @@ defmodule Detchi.EscriptTest do
     try do
       assert receive_until(port, "", "[warning]") =~
                "#{config}:5:66: warning: targets[0].probes[0].interval: interval is shorter than 8s"
+
+      wait_started(dir)
     after
       System.cmd("kill", ["-TERM", Integer.to_string(os_pid)])
     end
@@ -99,6 +101,23 @@ defmodule Detchi.EscriptTest do
           else: receive_until(port, acc, text)
     after
       5_000 -> flunk("no line with #{inspect(text)} in #{inspect(acc)}")
+    end
+  end
+
+  # Waits until the Writer of target t has made its file, so that the
+  # application has (all but) started: SIGTERM while run is still
+  # starting is not what these tests are about. Fails after 10 seconds.
+  defp wait_started(dir, tries \\ 200) do
+    cond do
+      Path.wildcard(Path.join(dir, "data/t/*.jsonl")) != [] ->
+        :ok
+
+      tries == 0 ->
+        flunk("no record file in #{dir}/data/t")
+
+      true ->
+        Process.sleep(50)
+        wait_started(dir, tries - 1)
     end
   end
 
@@ -134,7 +153,15 @@ defmodule Detchi.EscriptTest do
         ])
 
       {:os_pid, os_pid} = Port.info(port, :os_pid)
-      refute_receive {^port, {:exit_status, _}}, 2_000
+
+      try do
+        wait_started(dir)
+        refute_receive {^port, {:exit_status, _}}, 2_000
+      rescue
+        error ->
+          System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
+          reraise error, __STACKTRACE__
+      end
 
       {_, 0} = System.cmd("kill", ["-#{unquote(signal)}", Integer.to_string(os_pid)])
       assert_receive {^port, {:exit_status, 0}}, 10_000
