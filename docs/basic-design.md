@@ -155,6 +155,13 @@ flowchart LR
   - 日の切り替え、前日のファイルを開いておくこと、`file_opened` の行(6.2 節)も Writer が受け持つ。前日のファイルを閉じたら Housekeeper に知らせる。
   - Writer が自分で書く行は `start`、`file_opened`、`stop`、`dropped`。`resolve_failed` と `addr_changed` は Resolver から、`clock_stepped` は Clock から受け、Writer が受け取った時刻を `ts` にする。`file_opened` に書くアドレスのために、Writer は `start` と `addr_changed` で使っているアドレスを覚えておく。
   - 書けなかった行(ディスクが一杯、権限がない、など)は落として数える。次に書けたとき、その行の前に `dropped` の行を書く。ファイルを開くのは書くたびに試し直す。落とし始めたときと、書けるようになったときに、標準出力のログに1行ずつ出す。
+  - **背圧:Writer のメールボックスに 1000 通以上たまっていたら、Probe は測定の行を送らずに落とす。** ディスクが誤りを返さずに詰まると、Writer は書き込みで止まり、メールボックスが際限なく伸びるため(2026-12-24 に入れた)。
+    - 判断は送る側(Probe)で、送る前に `Process.info(pid, :message_queue_len)` を見る。Writer は詰まると自分のメールボックスを捌けないので、Writer の中では判断できない。
+    - 1000 通は、詰まっていない Writer なら1通をマイクロ秒の単位で捌くので、書き込みが止まったときにしか届かない長さ。1行はメモリーで ICMP が約 300 バイト、10 個の OID の SNMP が約 3KB(2026-12-24 に `:erts_debug.flat_size/1` で測った)なので、機器ごとに数 MB で止まる。
+    - 落とした行は、Probe が自分で数える(数、`ts` の最小と最大)。次に送れた行に添えて Writer に渡し、Writer は自分が書けなかった行の数に足して、1つの `dropped` の行に書く。Probe が止まるときは、`abandoned` の call で渡す。止まるのが落ちたせいでも渡す(Writer は動き続けるので)。
+    - 数を Writer が持つ `atomics` に送る側が足す案は採らなかった。数と `first_ts`、`last_ts` を別々のスロットで出し入れするので、Writer が読んで 0 に戻す間に Probe が足すと、数と範囲が食い違う。Probe ごとに持てば、競合がない。Probe が落ちても、`terminate` で渡すので失われない。失われるのは、Writer が落ちたとき(メールボックスと一緒に消える。新しい `start` が空白を説明する)と、Probe が `terminate` を通らずに殺されたときだけ。
+    - 対象は測定の行だけ。出来事の行(`resolve_failed`、`addr_changed`、`clock_stepped`)と `start` は、数が少なく、落とすと空白の説明が失われるので、そのまま送る。
+    - 落とし始めたときに、Probe が標準出力のログに1行出す(`core1/ping: dropping lines: ...`)。書けるようになったときのログは、Writer が `dropped` を書いたときの1行(上)で兼ねる。Writer が自分で書けずに落とし始めたときのログは、Probe から渡された数があっても出す。
   - 打ち切った要求の数(`stop` の `abandoned`)は、Probe が止まるときに同期の call で Writer に足す。cast にしないのは、Writer が止まる前に確実に届くように。`start` を書くと 0 に戻す。
   - **Writer が落ちて起動し直したときは、もう一度 `start` を書く。** `rest_for_one` で Resolver も起動し直し、最初の名前解決の結果を `start` として渡すので、何もしなくてもそうなる。前の Writer の `stop` はないので、クラッシュや電源断と同じく、その前の空白は止まっていたと読める。Resolver だけが落ちたときも `start` が増えるが、測定が始まり直したことを表すので、それでよい。
 - **機器の中は `rest_for_one` で、Writer、Resolver、Probes の順に並べる。**
@@ -982,8 +989,6 @@ Koitohan は、Detchi がリリースされたら組み込む予定で、組み�
     - たとえば `defaults.interval: 1s` とすると、`timeout` も `interval` も書いていない測定ごとに `timeout must be shorter than interval` が出る(サンプルでは 7 件)。位置は測定そのものを指し、原因の `defaults` は一度も出てこない(2026-10-25 に確かめた)。
     - 案:既定値を埋めるときに、値の出どころ(測定、`defaults` の位置、組み込み)も持つ。引っかかった値がすべて `defaults` から来ていれば、`defaults` の側で1回だけ出し、測定ごとには出さない。混ざっていれば測定の側で出し、文に出どころを書く(`timeout (1s, from defaults.timeout on line 9)` など)。ミリ秒の数と行番号は Detchi が作った値なので、ファイルの文字列を引かない決まりに反しない。
     - YAML のエイリアス(`*switch` など)で使い回した測定の誤りは、アンカーの位置を指すので、同じ位置が `targets[1]` と `targets[2]` で2回出る。エイリアスの位置も示すには、`yamerl_constr` が返す木にはエイリアスの情報が残らないので、パーサーのトークンを見る別の作業が要る。
-- プロセスの構成の細部(3.1 節)。
-  - 背圧によるドロップを判断する場所:Writer がディスクで詰まると、自分のメールボックスを捌けない。送る側で Writer のキューの長さを見て落とし、落とした数をカウンター(`atomics` など)で Writer に伝える形が考えられる。`dropped` の `first_ts` と `last_ts` も同じように渡す。Writer の中で書けなかった行の数え方(3.1 節)とは、1つの `dropped` の行にまとめる。
 - 手元のファイアウォールに落とされたときの errno(`eperm`)の扱い。
   - Koitohan は nftables で行き先を `DEVICE_NETWORKS` に絞る予定(9.3 節)。絞った外への測定は、手元の OUTPUT で落とされて `eperm` が返りうる。いまの振り分け(4 節)では `internal` になる。
   - ICMP、TCP、UDP のどれにも当てはまる。`reason` が `errno` の行にして、`status` を `error` か `unreachable` にする案がある。どの呼び出し(connect、send)で、すぐ返るのか再送の後に返るのかは、root のある環境で確かめる。

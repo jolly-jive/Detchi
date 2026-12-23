@@ -221,6 +221,55 @@ defmodule Detchi.WriterTest do
     assert ping["ts"] == "2026-10-23T21:02:00.100000+09:00"
   end
 
+  test "write/4 sends nothing while the Writer has queue_limit messages or more waiting",
+       %{tmp_dir: dir} do
+    {writer, _} = start_writer(dir, "2026-10-23T21:00:00.000000+09:00")
+    Writer.start(writer, {192, 0, 2, 1})
+
+    :sys.suspend(writer)
+    assert :ok = Writer.write(writer, ping("2026-10-23T21:00:00.100000+09:00"), nil, 2)
+    assert :ok = Writer.write(writer, ping("2026-10-23T21:00:01.100000+09:00"), nil, 2)
+    assert :behind = Writer.write(writer, ping("2026-10-23T21:00:02.100000+09:00"), nil, 2)
+    :sys.resume(writer)
+
+    assert :ok = Writer.write(writer, ping("2026-10-23T21:00:03.100000+09:00"), nil, 2)
+
+    assert ["start", "ping", "ping", "ping"] =
+             lines(writer, dir, "2026-10-23") |> Enum.map(&event/1)
+  end
+
+  test "writes the lines a probe dropped and its own in one dropped line", %{tmp_dir: dir} do
+    {writer, set_clock} = start_writer(dir, "2026-10-23T21:00:00.000000+09:00")
+    File.chmod!(dir, 0o555)
+    on_exit(fn -> File.chmod(dir, 0o755) end)
+
+    # The Writer logs when it cannot write, even with lines of a probe
+    # dropped before, and only once.
+    log =
+      capture_log(fn ->
+        Writer.write(
+          writer,
+          ping("2026-10-23T21:00:30.100000+09:00"),
+          {2, ts("2026-10-23T21:00:10.100000+09:00"), ts("2026-10-23T21:00:20.100000+09:00")}
+        )
+
+        Writer.write(writer, ping("2026-10-23T21:00:40.100000+09:00"))
+        :sys.get_state(writer)
+      end)
+
+    assert [_] = Regex.scan(~r/dropping lines/, log)
+    assert log =~ "core1: dropping lines: cannot write"
+
+    File.chmod!(dir, 0o755)
+    set_clock.("2026-10-23T21:01:00.000000+09:00")
+    Writer.write(writer, ping("2026-10-23T21:01:00.100000+09:00"))
+
+    assert [_opened, dropped, _ping] = lines(writer, dir, "2026-10-23")
+    assert dropped["count"] == 4
+    assert dropped["first_ts"] == "2026-10-23T21:00:10.100000+09:00"
+    assert dropped["last_ts"] == "2026-10-23T21:00:40.100000+09:00"
+  end
+
   test "writes events, following the address", %{tmp_dir: dir} do
     {writer, _} = start_writer(dir, "2026-10-23T21:00:00.000000+09:00", grace_ms: 0)
 
@@ -267,5 +316,23 @@ defmodule Detchi.WriterTest do
              "event" => "stop",
              "abandoned" => 3
            }
+  end
+
+  test "writes the lines a probe dropped before stop", %{tmp_dir: dir} do
+    {writer, _} = start_writer(dir, "2026-10-23T21:00:00.000000+09:00")
+
+    Writer.start(writer, {192, 0, 2, 1})
+    t = ts("2026-10-23T21:00:00.100000+09:00")
+    Writer.abandoned(writer, 1, {1, t, t})
+    stop_supervised!(Writer)
+
+    assert [_, dropped, stop] =
+             Writer.path(dir, "core1", "2026-10-23")
+             |> File.read!()
+             |> String.split("\n", trim: true)
+             |> Enum.map(&:json.decode/1)
+
+    assert %{"event" => "dropped", "count" => 1} = dropped
+    assert %{"event" => "stop", "abandoned" => 1} = stop
   end
 end

@@ -1,6 +1,8 @@
 defmodule Detchi.ProbeTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias Detchi.Config.Probe, as: ProbeConfig
   alias Detchi.{Addresses, Probe}
 
@@ -8,8 +10,8 @@ defmodule Detchi.ProbeTest do
 
   @addr {192, 0, 2, 1}
 
-  # Stands for the Writer: passes the lines and the abandoned counts on
-  # to the test.
+  # Stands for the Writer: passes the lines, the abandoned counts and the
+  # dropped lines on to the test.
   defmodule FakeWriter do
     use GenServer
 
@@ -19,14 +21,16 @@ defmodule Detchi.ProbeTest do
     def init(test), do: {:ok, test}
 
     @impl true
-    def handle_cast({:write, record}, test) do
+    def handle_cast({:write, record, dropped}, test) do
       send(test, {:line, record})
+      if dropped, do: send(test, {:dropped, dropped})
       {:noreply, test}
     end
 
     @impl true
-    def handle_call({:abandoned, count}, _from, test) do
+    def handle_call({:abandoned, count, dropped}, _from, test) do
       send(test, {:abandoned, count})
+      if dropped, do: send(test, {:dropped, dropped})
       {:reply, :ok, test}
     end
   end
@@ -177,6 +181,74 @@ defmodule Detchi.ProbeTest do
     assert_receive {:DOWN, ^ref, _, _, :killed}
     refute_received {:stuck, _}
     assert Process.alive?(pid)
+  end
+
+  # An Attempt that waits for the test to give the ts of its line.
+  defp waiting_for_ts do
+    test = self()
+
+    fn _, _ ->
+      send(test, {:attempt, self()})
+
+      receive do
+        {:ts, ts} -> %{ts: ts, status: :ok, rtt_us: 10}
+      end
+    end
+  end
+
+  # Lets the next Attempt finish with `ts`. The Probe has written the line
+  # of the Attempt before when the next one starts.
+  defp finish_attempt(ts) do
+    assert_receive {:attempt, attempt}, 500
+    send(attempt, {:ts, ts})
+  end
+
+  test "while the Writer is behind, drops lines and hands the count over with the next line",
+       ctx do
+    Addresses.put(ctx.table, "core1", @addr)
+    :sys.suspend(ctx.writer)
+    start_probe(ctx, waiting_for_ts(), [], queue_limit: 2)
+
+    # Lines 1 and 2 wait for the Writer; 3 and 4 are dropped, with one log.
+    {attempt, log} =
+      with_log(fn ->
+        Enum.each(1..4, &finish_attempt/1)
+        assert_receive {:attempt, attempt}, 500
+        attempt
+      end)
+
+    assert [_] = Regex.scan(~r/dropping lines/, log)
+    assert log =~ "core1/ping: dropping lines: the Writer has 2 or more messages waiting"
+
+    :sys.resume(ctx.writer)
+    assert_receive {:line, %{ts: 1}}
+    assert_receive {:line, %{ts: 2}}
+    refute_received {:dropped, _}
+
+    send(attempt, {:ts, 5})
+    assert_receive {:line, %{ts: 5}}
+    assert_received {:dropped, {2, 3, 4}}
+
+    finish_attempt(6)
+    assert_receive {:line, %{ts: 6}}
+    refute_received {:dropped, _}
+  end
+
+  test "on shutdown, the dropped lines are handed over", ctx do
+    Addresses.put(ctx.table, "core1", @addr)
+    :sys.suspend(ctx.writer)
+    start_probe(ctx, waiting_for_ts(), [], queue_limit: 1)
+
+    finish_attempt(1)
+    finish_attempt(2)
+    assert_receive {:attempt, _}, 500
+    :sys.resume(ctx.writer)
+    :ok = stop_supervised({Probe, "ping"})
+
+    assert_received {:line, %{ts: 1}}
+    assert_received {:abandoned, 1}
+    assert_received {:dropped, {1, 2, 2}}
+    refute_received {:line, _}
   end
 
   test "on shutdown, an Attempt still waiting is cut off and counted", ctx do

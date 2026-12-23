@@ -20,6 +20,10 @@ defmodule Detchi.Probe do
   An Attempt that fails, or runs `timeout` and a margin, is written as
   `internal`. On shutdown, an Attempt still waiting is cut off and
   counted in the `stop` line of the Writer.
+
+  While the Writer is behind (`Detchi.Writer.write/4`), the Probe drops
+  its lines and counts them. The count goes to the Writer with the next
+  line it takes, or when the Probe stops.
   """
 
   use GenServer
@@ -43,6 +47,7 @@ defmodule Detchi.Probe do
           | {:snmp, Detchi.Config.Target.snmp() | nil}
           | {:measure, measure()}
           | {:clock, (-> integer())}
+          | {:queue_limit, pos_integer()}
 
   @doc """
   Starts a Probe.
@@ -58,6 +63,7 @@ defmodule Detchi.Probe do
       to the one of the protocol. For tests.
     * `:clock`: the wall clock in microseconds, for the time of the
       first attempt. For tests.
+    * `:queue_limit`: as `Detchi.Writer.write/4` takes it. For tests.
   """
   @spec start_link([option()]) :: GenServer.on_start()
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
@@ -110,6 +116,9 @@ defmodule Detchi.Probe do
       table: Keyword.get(opts, :table, Addresses),
       snmp: snmp,
       measure: Keyword.get_lazy(opts, :measure, fn -> measure(probe, target, snmp) end),
+      queue_limit: Keyword.get(opts, :queue_limit, Writer.queue_limit()),
+      # The lines dropped while the Writer was behind, as Writer.dropped().
+      dropped: nil,
       due: nil,
       # nil, or %{task: Task.t(), addr: address, ts: system time, timer: ref}.
       attempt: nil
@@ -153,19 +162,27 @@ defmodule Detchi.Probe do
 
   # Supervisors stop the Probe with :shutdown; SIGTERM comes this way.
   # An Attempt that has finished but not been taken is still written.
+  # The dropped lines are handed over on a crash too, as the Writer goes
+  # on.
   @impl true
-  def terminate(reason, %{attempt: %{} = attempt} = state) do
+  def terminate(reason, state) do
+    {state, abandoned} = stop_attempt(state, reason)
+    if abandoned > 0 or state.dropped, do: abandoned(state, abandoned)
+  end
+
+  defp stop_attempt(%{attempt: nil} = state, _reason), do: {state, 0}
+
+  defp stop_attempt(%{attempt: attempt} = state, reason) do
     case Task.shutdown(attempt.task, :brutal_kill) do
       {:ok, result} ->
-        write(state, attempt.addr, result)
+        {write(state, attempt.addr, result), 0}
 
       _ ->
         if reason in [:normal, :shutdown] or match?({:shutdown, _}, reason),
-          do: abandoned(state)
+          do: {state, 1},
+          else: {state, 0}
     end
   end
-
-  def terminate(_reason, _state), do: :ok
 
   defp measure(%ProbeConfig{protocol: :icmp}, _, _), do: &Detchi.Icmp.measure/2
   defp measure(%ProbeConfig{protocol: :tcp}, _, _), do: &Detchi.Tcp.measure/2
@@ -197,8 +214,6 @@ defmodule Detchi.Probe do
           error: {:resolve, errno}
         })
 
-        state
-
       addr ->
         %{measure: measure, probe: probe} = state
         task = Task.async(fn -> measure.(addr, probe) end)
@@ -215,6 +230,7 @@ defmodule Detchi.Probe do
 
   defp finish(state, attempt, outcome) do
     Process.cancel_timer(attempt.timer)
+    state = %{state | attempt: nil}
 
     case outcome do
       {:ok, result} ->
@@ -225,8 +241,6 @@ defmodule Detchi.Probe do
         Logger.error("#{state.target}/#{state.probe.name}: attempt failed: #{describe(failure)}")
         write(state, attempt.addr, %{ts: attempt.ts, status: :error, error: :internal})
     end
-
-    %{state | attempt: nil}
   end
 
   defp describe(:overdue), do: "no result within the timeout and #{@overdue_margin_ms}ms"
@@ -248,7 +262,20 @@ defmodule Detchi.Probe do
       )
       |> Map.merge(result)
 
-    Writer.write(state.writer, record)
+    case Writer.write(state.writer, record, state.dropped, state.queue_limit) do
+      :ok ->
+        %{state | dropped: nil}
+
+      :behind ->
+        if is_nil(state.dropped) do
+          Logger.error(
+            "#{state.target}/#{probe.name}: dropping lines: " <>
+              "the Writer has #{state.queue_limit} or more messages waiting"
+          )
+        end
+
+        %{state | dropped: Writer.tally(state.dropped, record.ts)}
+    end
   end
 
   # An SNMP line without a result from snmpm still tells the port and
@@ -260,8 +287,8 @@ defmodule Detchi.Probe do
 
   # The Writer may have gone first, when it fails and takes the Probes
   # down with it.
-  defp abandoned(state) do
-    Writer.abandoned(state.writer, 1)
+  defp abandoned(state, count) do
+    Writer.abandoned(state.writer, count, state.dropped)
   catch
     :exit, _ -> :ok
   end
