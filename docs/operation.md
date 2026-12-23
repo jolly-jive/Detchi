@@ -62,7 +62,7 @@ The config file is `$DETCHI_CONFIG`, or `/etc/detchi/detchi.yml`.
 
 1. Reads and checks the config file. With errors, prints them to stderr and exits with 1. Warnings go to the log.
 2. Checks that it can open the ICMP sockets that the ICMP probes need. If not, prints why to stderr and exits with 1: `net.ipv4.ping_group_range` must include the group of the user.
-3. Writes the files of the SNMP manager of Erlang into `<temporary directory>/detchi-<OS pid>/`, and removes them when it stops. The temporary directory is the first writable one of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, and, as a last resort, the current directory. If none is writable, Detchi exits with 1.
+3. Writes the files of the SNMP manager of Erlang into a new directory `<temporary directory>/detchi-<OS pid>-<random>/`, readable only by its user, and removes them when it stops. The temporary directory is the first writable one of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, and, as a last resort, the current directory. If none is writable, Detchi exits with 1.
 4. Writes a `start` line to the file of each target, and starts measuring.
 
 The first measurement of a probe comes within its `interval` after the start, at the phase taken from its names (see [Configuration](configuration.md#probes)).
@@ -144,7 +144,7 @@ Things to know:
 | Where | What |
 | --- | --- |
 | `data_dir` | The records. Directories are 0755 and files 0644 whatever the umask is, so that other users can read and download them. |
-| The temporary directory | The files of the SNMP manager, a few KB, removed at a stop by SIGTERM or SIGHUP. A stop by another signal (SIGINT, for example) leaves the directory behind. |
+| The temporary directory | The files of the SNMP manager, a few KB, removed at a stop by SIGTERM or SIGHUP. A stop by another signal (SIGINT, for example) leaves the directory behind, one for each such stop. |
 | stdout | The log. |
 | stderr | Errors that stop `detchi run` at startup, the output of `detchi check-config` when there are errors, and the errors and warnings of `detchi status`. |
 
