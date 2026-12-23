@@ -820,8 +820,14 @@ targets:
   - Docker Hub のユーザー名は、リポジトリの Variables の `DOCKERHUB_USERNAME` に置く。そのユーザーのアクセストークン(読み書き)は、Secrets の `DOCKERHUB_TOKEN` に置く(Docker の文書の例と同じ)。ユーザー名は秘密ではないうえ、Secrets に置くとログで伏せられ、イメージの名前の中まで `***` になって読みにくい。トークンを扱うので、ワークフローのアクションはタグではなくコミットの SHA で固定する。
   - arm64 のためにランナーで QEMU を使う。escript は BEAM のコードだけ(Detchi にも依存先にも NIF がない)で、アーキテクチャによらないので、ビルドの段は `FROM --platform=$BUILDPLATFORM` でランナーの上で1回だけ動かす。エミュレーションで動くのは、実行の段の `apk add` だけ。
   - 依存に NIF を持つものを足すときは、この前提が崩れる。ビルドの段を `$BUILDPLATFORM` に固定するのをやめること。
-  - ワークフローではテストを動かさない。リリースの前に手元で動かす。ICMP の権限など、ランナーの環境にテストが合うかを確かめていないため。
-  - ただし、イメージのメモリのチェック(`test/image/check-memory.sh`)は、ワークフローで動かす(0.2.1 から)。
+  - `mix test` は、`test.yml` が PR と main への push で動かす(2026-12-23 に決めた。それまではワークフローでテストを動かさず、手元だけで動かしていた)。リリースの前に手元でも動かす。
+    - Erlang と Elixir は、Dockerfile のビルドの段と同じ版(OTP 28、Elixir 1.19)。
+    - escript のテスト(`:escript`。既定では除外)も動かす。
+    - 外部のネットワークを使うテスト(`:network`)は外す。最初のルーターが Time Exceeded を返すこと、TEST-NET-1 への送信が黙って捨てられることを前提にしていて、ホストされたランナーのネットワークには当てにできないため。手元では既定で動く。
+    - ICMP のソケットを使うテスト(`:icmp`)のため、`net.ipv4.ping_group_range` を `0 2147483647` にしてから動かす。
+  - ICMP のソケットを開けない環境では、`test/test_helper.exs` が `:icmp` のテストを外し、理由を標準エラー出力に出す。ただし、環境変数 `CI` があれば外さない(GitHub Actions は `CI` を設定する)。ワークフローで ICMP のテストが黙って外れて、通ったように見えるのを防ぐため。
+    - ExUnit では、`--include` が除外に勝つ。`--include escript` を付けると、`:icmp` で外したはずの escript のテストが戻ってくる。そこで、escript のテストは ICMP のソケットが要らない設定で動かす(ICMP の測定を入れない)。
+  - イメージのメモリのチェック(`test/image/check-memory.sh`)も、ワークフローで動かす(0.2.1 から)。
     - `ulimit -n` が巨大な条件(`--ulimit nofile=1073741816:1073741816`)で、`--version`、`check-config`、`status -q`、`run`(10 秒)をコンテナ1つずつで動かす。
     - それぞれの cgroup の `memory.peak` が 200MB を超えたら失敗にする(3 節の `+Q`)。
     - コンテナの中の `ulimit -n` が 1073741816 にならないときは、確かめたことにならないので、失敗にする。

@@ -11,6 +11,8 @@ defmodule Detchi.IcmpTest do
   @silent {192, 0, 2, 1}
 
   describe "measure/3 on loopback" do
+    @describetag :icmp
+
     test "an answered Echo is ok, with the RTT" do
       before = System.os_time(:microsecond)
       assert %{ts: ts, status: :ok, rtt_us: rtt} = Icmp.measure({127, 0, 0, 1}, @probe)
@@ -27,6 +29,7 @@ defmodule Detchi.IcmpTest do
   # Exceeded. Leave them out with `mix test --exclude network`.
   describe "measure/3 through the network" do
     @describetag :network
+    @describetag :icmp
 
     test "no answer is a timeout, after the timeout of the probe" do
       started = System.monotonic_time(:millisecond)
@@ -47,6 +50,7 @@ defmodule Detchi.IcmpTest do
     end
   end
 
+  @tag :icmp
   test "check/1 opens an ICMP socket" do
     assert Icmp.check(:inet) == :ok
     assert Icmp.check(:inet6) == :ok

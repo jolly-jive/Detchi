@@ -193,6 +193,8 @@ defmodule Detchi.WriterTest do
   test "counts lines it cannot write and writes dropped when it can again", %{tmp_dir: dir} do
     {writer, set_clock} = start_writer(dir, "2026-10-23T21:00:00.000000+09:00")
     File.chmod!(dir, 0o555)
+    # Else, if the test fails, the next run cannot clear the tmp_dir.
+    on_exit(fn -> File.chmod(dir, 0o755) end)
 
     log =
       capture_log(fn ->

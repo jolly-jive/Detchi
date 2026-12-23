@@ -102,15 +102,35 @@ defmodule Detchi.EscriptTest do
     end
   end
 
+  # No ICMP probes: run does not start without ICMP sockets, and a tag
+  # would not keep these tests out, since `--include escript` wins over
+  # an exclusion of :icmp (test/test_helper.exs). SNMP, which starts
+  # snmpm, is kept.
   for signal <- ["TERM", "HUP"] do
-    test "run keeps running and exits with 0 on SIG#{signal}" do
+    @tag :tmp_dir
+    test "run keeps running and exits with 0 on SIG#{signal}", %{tmp_dir: dir} do
+      config = Path.join(dir, "detchi.yml")
+
+      File.write!(config, """
+      data_dir: #{dir}/data
+      credentials:
+        v2c: { version: v2c, community: "s3cr3t-community" }
+      targets:
+        - name: t
+          host: 192.0.2.1
+          snmp: { credential: v2c }
+          probes:
+            - { name: ssh, protocol: tcp, port: 22 }
+            - { name: uptime, protocol: snmp, oids: [1.3.6.1.2.1.1.3.0] }
+      """)
+
       port =
         Port.open({:spawn_executable, @escript}, [
           :binary,
           :exit_status,
           :stderr_to_stdout,
           args: ["run"],
-          env: [{~c"DETCHI_CONFIG", String.to_charlist(@sample)}]
+          env: [{~c"DETCHI_CONFIG", String.to_charlist(config)}]
         ])
 
       {:os_pid, os_pid} = Port.info(port, :os_pid)
