@@ -82,6 +82,13 @@ targets:
 - [運用](docs/operation.ja.md):ビルド、起動と停止、ログ、コンテナ、クラッシュダンプ。
 - [基本設計書](docs/basic-design.md)(日本語だけ):設計の背景、決まったこと、未決定事項。
 
+## 記事
+
+Detchi と [NexPinger](https://github.com/jolly-jive/nexpinger) について、Qiita に2本の記事を書きました。
+
+- [ネットワーク屋が Claude Code と Elixir/OTP で、機器更新の根拠になる「長期記録」の仕組みを作っている話](https://qiita.com/CayenneRyo/items/08ccbfa6a6fcae7cf8bb)(Elixir Advent Calendar 2026、20 日目):Claude Code での作り方。
+- [Zabbix と並べて使う、ネットワーク機器の長期記録 Detchi と今を深掘りする NexPinger](https://qiita.com/CayenneRyo/items/88d6c5f391e16084e727)(Zabbix Advent Calendar 2026、23 日目):何のための道具か、Zabbix と並べた使い方。
+
 ## Koitohan
 
 [Koitohan](https://github.com/jolly-jive/Koitohan) は、同じ作者のネットワーク機器向けの小さな管理サーバです。Detchi は汎用のサービスとして作り、Koitohan に固有のことは Koitohan の側で足します。

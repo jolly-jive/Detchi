@@ -82,6 +82,13 @@ To change the config, restart Detchi. SIGHUP does not reload it.
 - [Operation](docs/operation.md): building, starting and stopping, logs, containers, and crash dumps.
 - [Basic design](docs/basic-design.md) (Japanese only): the background, the decisions, and what is still open.
 
+## Articles
+
+Two articles on Qiita, in Japanese, about Detchi and [NexPinger](https://github.com/jolly-jive/nexpinger):
+
+- [ネットワーク屋が Claude Code と Elixir/OTP で、機器更新の根拠になる「長期記録」の仕組みを作っている話](https://qiita.com/CayenneRyo/items/08ccbfa6a6fcae7cf8bb) (Elixir Advent Calendar 2026, day 20): how they are made with Claude Code.
+- [Zabbix と並べて使う、ネットワーク機器の長期記録 Detchi と今を深掘りする NexPinger](https://qiita.com/CayenneRyo/items/88d6c5f391e16084e727) (Zabbix Advent Calendar 2026, day 23): what they are for, used alongside Zabbix.
+
 ## Koitohan
 
 [Koitohan](https://github.com/jolly-jive/Koitohan) is a small management server for network devices, by the same author. Detchi is a general service; what is specific to Koitohan is added on the side of Koitohan.
