@@ -257,7 +257,9 @@ defmodule Detchi.WriterTest do
         :sys.get_state(writer)
       end)
 
-    assert [_] = Regex.scan(~r/dropping lines/, log)
+    # The log also holds what other async tests log at the same time, so
+    # count only the lines that name the directory of this test.
+    assert [_] = Regex.scan(~r/dropping lines: cannot write #{Regex.escape(dir)}\//, log)
     assert log =~ "core1: dropping lines: cannot write"
 
     File.chmod!(dir, 0o755)
