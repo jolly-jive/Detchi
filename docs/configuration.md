@@ -142,6 +142,8 @@ The names follow the [name rule](#names).
 | `version` | `v2c`. |
 | `community` | (required) The community string. A non-empty string. |
 
+The community crosses the network in plain text; see [Credentials and safety](#credentials-and-safety).
+
 ### v3
 
 | Key | |
@@ -321,3 +323,16 @@ The file holds the SNMP communities and the v3 passphrases in plain text.
 - Detchi never writes them to the records, error messages, or logs.
 - Showing the file to someone shows them the credentials too. Use `detchi check-config --fingerprints` to share the definitions of targets; its output holds no credentials.
 - Keep the file readable only by the user that runs Detchi.
+
+What crosses the network in plain text depends on the version and the security level:
+
+| Version and security level | In plain text on the network |
+| --- | --- |
+| v2c | The community and the values |
+| v3, noAuthNoPriv | The user name and the values |
+| v3, authNoPriv | The user name and the values (the passphrase is not sent) |
+| v3, authPriv | The user name (the values are encrypted) |
+
+- Anyone who can see the traffic between Detchi and a device can read the community, and use it to query the device, or to change its configuration if the community can write. The same holds for the user name with v3 noAuthNoPriv. Use v3 with authPriv where the device has it. For a device that has only v2c, keep its SNMP on a network that others cannot see, and give the community read-only access.
+- With a host name in `host`, Detchi sends the community to whatever address the name resolves to, so anyone who can change the answer (with a forged DNS answer, for example) receives the community. For v2c, write an IP address, use a name from `/etc/hosts`, or use a DNS server you trust.
+- With v3 and `auth`, the passphrases are not sent, but a captured request lets anyone guess them offline. Use long passphrases.
