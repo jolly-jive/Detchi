@@ -2,7 +2,7 @@ defmodule Detchi.Config do
   @moduledoc """
   The validated config (docs/basic-design.md, 7).
 
-  `load/1` is shared by `detchi run`, `detchi check-config` and, later,
+  `load/1` is shared by `detchi run`, `detchi check-config` and
   `detchi status`.
   """
 
