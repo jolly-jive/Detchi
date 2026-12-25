@@ -27,6 +27,8 @@ Detchi writes every measurement as one line of JSON, in one file per target per 
 - Just after midnight, results of requests sent just before midnight can still arrive. The file of the previous day is kept open for the longest `timeout` of the target plus 10 seconds, and then closed and compressed.
 - Compressed files keep the modification time of the `.jsonl`, that is, the time of the last line.
 - Files are kept for `retention_days` days before today, by the date in the file name; older files are deleted. This covers targets that are no longer in the config too. Detchi scans `data_dir` at startup and every 24 hours.
+- "Today" is the date of the wall clock, and Detchi trusts it. If the clock is set more than `retention_days` days ahead when Detchi scans, **every file is deleted**, and cannot be brought back. A clock set back deletes nothing. Keep the clock right, and when it is set by hand, check it before starting Detchi (see [Operation](operation.md#starting)).
+- Lines written while the clock is ahead go to the files of those future dates. After the clock is set right, such a file is not compressed until its date comes, and is kept until `retention_days` after it. When the date comes, the lines of that day are added to it.
 - Detchi only touches files whose names follow the pattern above. Other files in `data_dir` are left alone.
 - Detchi rotates, compresses, and deletes the files itself. Do not use logrotate on them.
 

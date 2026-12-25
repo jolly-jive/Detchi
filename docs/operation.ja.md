@@ -69,6 +69,8 @@ MIX_ENV=prod mix escript.build   # ./detchi ができる
 
 起動のときに引けないホスト名があっても、起動は止めません([設定](configuration.ja.md#host-と-family)を参照)。
 
+機械の時計は正しく保ってください。chrony などの NTP のクライアントを動かし、起動の直後から時計が正しいように、バッテリー付きの RTC を付けることを強く勧めます。Raspberry Pi 5 には RTC があり、電源を切っている間も時刻を保つにはバッテリーが要ります。それより前の機種には RTC モジュールが要ります。行の `ts`、ファイルの日付、古いファイルの削除は、どれも壁時計に従います。時計を手で合わせたときは、Detchi を起動する前に確かめてください。`retention_days` 日より先に合わされていると、Detchi は起動のときに記録のファイルをすべて消します([記録](records.ja.md#ファイル)を参照)。
+
 ## 停止
 
 Detchi は **SIGTERM**(`kill`、`docker stop`、`systemctl stop`)か SIGHUP で止めてください。どちらを受けても、Detchi は次のことをします。
