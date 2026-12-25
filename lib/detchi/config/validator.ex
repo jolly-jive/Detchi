@@ -17,7 +17,6 @@ defmodule Detchi.Config.Validator do
   alias Detchi.Config
   alias Detchi.Config.{Credential, Duration, Issue, Probe, Target, Yaml}
 
-  @name_re ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   @oid_re ~r/\A[0-2](\.(0|[1-9][0-9]*))+\z/
   @max_oid_arc 4_294_967_295
   @hostname_label_re ~r/\A[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\z/
@@ -133,7 +132,7 @@ defmodule Detchi.Config.Validator do
         case key do
           {:str, key_pos, name} ->
             cond do
-              not Regex.match?(@name_re, name) ->
+              not Config.name?(name) ->
                 {profiles, [issue(path, key_pos, :invalid_name) | issues]}
 
               Map.has_key?(profiles, name) ->
@@ -444,7 +443,7 @@ defmodule Detchi.Config.Validator do
         {:invalid, issues}
 
       {text, []} ->
-        if Regex.match?(@name_re, text),
+        if Config.name?(text),
           do: {text, []},
           else: {:invalid, [issue(path, node_pos(node), :invalid_name)]}
     end
@@ -614,7 +613,7 @@ defmodule Detchi.Config.Validator do
       case peek_node(item, "name") do
         {:str, {line, _} = pos, name} ->
           cond do
-            not Regex.match?(@name_re, name) ->
+            not Config.name?(name) ->
               {seen, issues}
 
             Map.has_key?(seen, name) ->

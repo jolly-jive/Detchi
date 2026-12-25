@@ -37,6 +37,8 @@ defmodule Detchi.Snmp do
   alias Detchi.Config.{Credential, Probe}
   alias Detchi.Snmp.{Discovery, Filter}
 
+  import Detchi.IP, only: [family: 1]
+
   @user :detchi
   @engine_id ~c"detchi"
   # The engine ID of a v3 target that has not been discovered yet.
@@ -121,9 +123,6 @@ defmodule Detchi.Snmp do
 
   defp any(:inet), do: {0, 0, 0, 0}
   defp any(:inet6), do: {0, 0, 0, 0, 0, 0, 0, 0}
-
-  defp family({_, _, _, _}), do: :inet
-  defp family({_, _, _, _, _, _, _, _}), do: :inet6
 
   # In a shared temporary directory, a directory or a symlink that
   # another user made ahead at the name would have the manager write

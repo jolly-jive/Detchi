@@ -62,7 +62,7 @@ defmodule Detchi.Config.Issue do
   defp message(:not_a_list, _), do: "must be a list"
   defp message(:empty_list, _), do: "must not be empty"
   defp message(:not_a_string, _), do: "must be a non-empty string"
-  defp message(:invalid_name, _), do: "must match ^[a-z0-9][a-z0-9._-]{0,62}$"
+  defp message(:invalid_name, _), do: "must match #{Detchi.Config.name_form()}"
 
   defp message(:duplicate_name, detail),
     do: "duplicate name (first used on line #{detail[:line]})"

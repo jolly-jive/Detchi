@@ -8,13 +8,12 @@ defmodule Detchi.RecordFiles do
   there by people are left alone.
   """
 
-  @name_re ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   # After `<target>-`. Only compressed files have `.part` ones.
   @file_re ~r/\A(?<date>\d{4}-\d{2}-\d{2})\.jsonl(?:\.(?<ext>gz|zst)(?<part>\.part)?)?\z/
 
   @doc "Whether `name` has the form of a target name, and so of its directory."
   @spec target_name?(String.t()) :: boolean()
-  def target_name?(name), do: name =~ @name_re
+  def target_name?(name), do: Detchi.Config.name?(name)
 
   @doc """
   Parses the name of a file in the directory of `target` into

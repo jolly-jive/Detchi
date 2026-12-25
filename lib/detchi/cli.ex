@@ -14,8 +14,6 @@ defmodule Detchi.CLI do
   alias Detchi.CLI.{CheckConfig, Run, Status}
   alias Detchi.Config.Issue
 
-  @version Mix.Project.config()[:version]
-
   @usage """
   Usage: detchi <command>
 
@@ -67,7 +65,7 @@ defmodule Detchi.CLI do
         0
 
       ["--version"] ->
-        IO.puts("detchi #{@version}")
+        IO.puts("detchi #{Detchi.version()}")
         0
 
       _ ->
@@ -75,10 +73,6 @@ defmodule Detchi.CLI do
         2
     end
   end
-
-  @doc "The version of Detchi."
-  @spec version() :: String.t()
-  def version, do: @version
 
   @doc false
   def count(list, noun) when is_list(list), do: count(length(list), noun)

@@ -20,6 +20,8 @@ defmodule Detchi.Udp do
   alias Detchi.Config.Probe
   alias Detchi.NetError
 
+  import Detchi.IP, only: [family: 1, ttl_option: 1]
+
   # RFC 9000, 15: versions of the form 0x?a?a?a?a are reserved, so a
   # server answers with a Version Negotiation.
   @quic_version 0x1A2A3A4A
@@ -91,12 +93,6 @@ defmodule Detchi.Udp do
     header = <<0xC0, @quic_version::32, 8, :rand.bytes(8)::binary, 8, :rand.bytes(8)::binary>>
     <<header::binary, 0::size(@quic_size - byte_size(header))-unit(8)>>
   end
-
-  defp family({_, _, _, _}), do: :inet
-  defp family({_, _, _, _, _, _, _, _}), do: :inet6
-
-  defp ttl_option(:inet), do: {:ip, :ttl}
-  defp ttl_option(:inet6), do: {:ipv6, :unicast_hops}
 
   defp exchange(socket, sockaddr, request, timeout_ms) do
     # Nothing is sent if the connect fails; ts is then the time of the
