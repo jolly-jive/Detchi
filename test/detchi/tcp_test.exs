@@ -43,6 +43,7 @@ defmodule Detchi.TcpTest do
       {listener, port} = listen({127, 0, 0, 1}, 0)
       {:ok, filler} = :socket.open(:inet, :stream, :tcp)
       :ok = :socket.connect(filler, %{family: :inet, addr: {127, 0, 0, 1}, port: port}, 1000)
+      wait_for_accept_queue(port, 1)
       started = System.monotonic_time(:millisecond)
 
       assert %{ts: _, status: :timeout, timeout_ms: 300} =
@@ -80,6 +81,22 @@ defmodule Detchi.TcpTest do
     :ok = :socket.listen(listener, backlog)
     {:ok, %{port: port}} = :socket.sockname(listener)
     {listener, port}
+  end
+
+  # connect/3 returns when the client has sent its ACK, which the listener
+  # can take in later: a SYN sent before then finds the accept queue
+  # empty, and gets a SYN-ACK. For a listener on 127.0.0.1, the rx_queue
+  # of /proc/net/tcp is the length of its accept queue.
+  defp wait_for_accept_queue(port, length, tries \\ 100) do
+    hex = port |> Integer.to_string(16) |> String.pad_leading(4, "0")
+    queue = length |> Integer.to_string(16) |> String.pad_leading(8, "0")
+    row = ~r/:\s*0100007F:#{hex} 00000000:0000 0A [0-9A-F]{8}:#{queue} /
+
+    cond do
+      File.read!("/proc/net/tcp") =~ row -> :ok
+      tries == 0 -> flunk("the accept queue of port #{port} is not #{length}")
+      true -> Process.sleep(10) && wait_for_accept_queue(port, length, tries - 1)
+    end
   end
 
   # A port that was just bound and closed, which nothing listens on.

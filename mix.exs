@@ -4,7 +4,7 @@ defmodule Detchi.MixProject do
   def project do
     [
       app: :detchi,
-      version: "0.2.2",
+      version: "0.2.3",
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
