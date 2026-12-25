@@ -11,7 +11,9 @@ defmodule Detchi.Snmp do
   Each target with SNMP is registered as an agent named after the
   target, by its Resolver. A registration always removes the previous
   one first, so that a restarted Resolver and a changed address are
-  handled the same way.
+  handled the same way. The manager listens on every address, but takes
+  in only datagrams from the addresses and ports of the targets
+  registered (`Detchi.Snmp.Filter`).
 
   A v3 target is registered without its engine ID, which the first
   attempt discovers (`Detchi.Snmp.Discovery`); the USM user of the
@@ -33,7 +35,7 @@ defmodule Detchi.Snmp do
   """
 
   alias Detchi.Config.{Credential, Probe}
-  alias Detchi.Snmp.Discovery
+  alias Detchi.Snmp.{Discovery, Filter}
 
   @user :detchi
   @engine_id ~c"detchi"
@@ -94,6 +96,7 @@ defmodule Detchi.Snmp do
          :ok <- write(:usm, fn -> :snmpm_conf.write_usm_config(conf, []) end) do
       Application.put_env(:snmp, :manager,
         config: [dir: conf, db_dir: String.to_charlist(db_dir)],
+        net_if: [options: [filter: [module: Filter]]],
         restart_type: :permanent
       )
 
@@ -156,11 +159,13 @@ defmodule Detchi.Snmp do
 
   @doc """
   Registers the user of Detchi in `snmpm`, and creates the table of the
-  attempts waiting for reports, owned by the caller.
+  attempts waiting for reports and that of `Detchi.Snmp.Filter`, owned
+  by the caller.
   """
   @spec register_user() :: :ok
   def register_user do
     :ets.new(@waiters, [:bag, :public, :named_table])
+    :ok = Filter.create()
 
     case :snmpm.register_user(@user, Detchi.Snmp.User, nil) do
       :ok -> :ok
@@ -171,16 +176,24 @@ defmodule Detchi.Snmp do
   @doc """
   Registers a target in `snmpm` at `addr`, with the port and the
   credential of its `snmp`, removing the previous registration first.
+
+  The manager then takes in datagrams from `addr` and the port for the
+  target, and no longer from where the target was before: replies to
+  requests sent there are dropped (`Detchi.Snmp.Filter`).
   """
   @spec register(String.t(), :inet.ip_address(), Detchi.Config.Target.snmp()) :: :ok
   def register(target, addr, %{credential: credential, port: port}) do
     agent = String.to_charlist(target)
+    domain = domain(family(addr))
+
+    # Before the agent is registered, so that its first reply is taken in.
+    :ok = Filter.allow(agent, domain, {addr, port})
 
     # {:error, :not_found} when there was none.
     _ = :snmpm.unregister_agent(@user, agent)
 
     config =
-      [tdomain: domain(family(addr)), address: addr, port: port] ++
+      [tdomain: domain, address: addr, port: port] ++
         security(credential) ++ [max_message_size: @max_message_size]
 
     case :snmpm.register_agent(@user, agent, config) do
