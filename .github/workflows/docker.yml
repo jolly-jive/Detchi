@@ -45,8 +45,9 @@ jobs:
           fi
 
       # As in image-check.yml: an image whose VM takes gigabytes at every
-      # start must not be pushed. Built for the runner only (amd64).
-      - name: Check the memory under a huge ulimit -n
+      # start, or whose `run` does not start (with no flock, say), must not
+      # be pushed. Built for the runner only (amd64).
+      - name: Check the memory and the exit statuses under a huge ulimit -n
         run: |
           docker build -t detchi:check .
           sudo sysctl -w fs.nr_open=1073741816
