@@ -101,6 +101,14 @@ defmodule Detchi.SnmpTest do
     %{port: port, manager_dir: manager_dir}
   end
 
+  # A test starts with no sender taken in. The rows of earlier tests stay
+  # otherwise, and a port they used, given again by the OS to a socket of
+  # this test, would be taken in.
+  setup do
+    :ets.delete_all_objects(Filter)
+    :ok
+  end
+
   defp free_port do
     {:ok, socket} = :gen_udp.open(0, ip: {127, 0, 0, 1})
     {:ok, port} = :inet.port(socket)
