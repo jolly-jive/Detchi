@@ -69,6 +69,8 @@ The first measurement of a probe comes within its `interval` after the start, at
 
 A host name that cannot be looked up at startup does not stop Detchi (see [Configuration](configuration.md#host-and-family)).
 
+Keep the clock of the machine right: run an NTP client such as chrony, and, strongly recommended, give the machine an RTC with a battery, so that the clock is right from boot. A Raspberry Pi 5 has an RTC, which needs a battery to keep the time while the power is off; earlier models need an RTC module. The `ts` of the lines, the dates of the files, and the deletion of old files all go by the wall clock. When the clock is set by hand, check it before starting Detchi: a clock set more than `retention_days` days ahead makes Detchi delete every record file at startup (see [Records](records.md#files)).
+
 ## Stopping
 
 Stop Detchi with **SIGTERM** (`kill`, `docker stop`, `systemctl stop`) or SIGHUP. It then:
