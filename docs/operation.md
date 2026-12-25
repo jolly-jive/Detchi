@@ -239,7 +239,7 @@ What the settings are for:
 - **`healthcheck`**: `detchi status -q` exits with 0 when every target is being written to, and 1 otherwise (see [Checking that Detchi is working](#checking-that-detchi-is-working)). Each check starts an Erlang VM of its own (about 0.5 seconds and 60 MB on a Raspberry Pi 5), so the example checks every 5 minutes; with the default 3 retries, a container shows as unhealthy within about 15 minutes. Docker itself does not restart an unhealthy container. The image has no `HEALTHCHECK` of its own; whether to use one is up to you.
 - `docker stop` sends SIGTERM, and Detchi stops within its 10 seconds.
 - The log is on stdout: `docker logs` or `docker compose logs`.
-- Detchi only sends requests out. It opens no port for others to connect to; the SNMP manager receives the answers on a UDP port chosen by the OS.
+- Detchi only sends requests out. It opens no port for others to connect to; the SNMP manager receives the answers on a UDP port chosen by the OS, on every address of the host. It takes in only what comes from the addresses and ports of the SNMP targets, and drops anything else with no log and no answer.
 
 To use an image of your own, build the escript as in [Building](#building), and run it on an image with Erlang/OTP 28 or later. On Alpine, add the `tzdata` package.
 

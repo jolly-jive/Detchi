@@ -4,8 +4,19 @@ defmodule Detchi.SnmpTest do
 
   import ExUnit.CaptureLog
 
+  require Record
+
   alias Detchi.Config.{Credential, Probe, Target}
   alias Detchi.{Addresses, Snmp}
+  alias Detchi.Snmp.Filter
+
+  @hrl "snmp/include/snmp_types.hrl"
+
+  # snmp_types.hrl defines message under an ifdef; this is the v1 and v2c
+  # form, whose header is the community.
+  Record.defrecordp(:message, [:version, :vsn_hdr, :data])
+  Record.defrecordp(:pdu, Record.extract(:pdu, from_lib: @hrl))
+  Record.defrecordp(:varbind, Record.extract(:varbind, from_lib: @hrl))
 
   @moduletag :capture_log
 
@@ -187,7 +198,9 @@ defmodule Detchi.SnmpTest do
       assert Path.basename(ctx.manager_dir) =~ ~r/\Adetchi-#{System.pid()}-[a-z2-7]{16}\z/
       assert Bitwise.band(File.stat!(ctx.manager_dir).mode, 0o777) == 0o700
       assert File.exists?(Path.join(ctx.manager_dir, "manager.conf"))
-      assert Keyword.fetch!(Application.fetch_env!(:snmp, :manager), :restart_type) == :permanent
+      manager = Application.fetch_env!(:snmp, :manager)
+      assert Keyword.fetch!(manager, :restart_type) == :permanent
+      assert Keyword.fetch!(manager, :net_if) == [options: [filter: [module: Filter]]]
     end
   end
 
@@ -449,6 +462,129 @@ defmodule Detchi.SnmpTest do
 
       :ok = Snmp.register(target, {127, 0, 0, 1}, snmp(ctx))
       assert %{status: :ok} = Snmp.measure(target, @credential, @probe)
+    end
+  end
+
+  describe "the receive filter" do
+    # A socket for an agent of the test's own, or for a sender.
+    defp udp(ip) do
+      family = if tuple_size(ip) == 4, do: :inet, else: :inet6
+      {:ok, socket} = :gen_udp.open(0, [:binary, family, active: false, ip: ip])
+      {:ok, port} = :inet.port(socket)
+      {socket, port}
+    end
+
+    defp v2c(type, community, id) do
+      uptime = varbind(oid: @sys_uptime, variabletype: :TimeTicks, value: 4242, org_index: 1)
+      pdu = pdu(type: type, request_id: id, error_status: :noError, error_index: 0)
+      pdu = pdu(pdu, varbinds: [uptime])
+      :snmp_pdus.enc_message(message(version: :"version-2", vsn_hdr: community, data: pdu))
+    end
+
+    # Measures a target whose requests come to `agent`, and answers from
+    # `sender`, with the request-id of the request. Returns the result
+    # and the port of the manager.
+    defp answer_from(target, agent, sender) do
+      task = Task.async(fn -> Snmp.measure(target, @credential, %{@probe | timeout_ms: 300}) end)
+      {:ok, {_, manager_port, request}} = :gen_udp.recv(agent, 0, 1000)
+
+      message(vsn_hdr: community, data: pdu(request_id: id)) =
+        :snmp_pdus.dec_message(:binary.bin_to_list(request))
+
+      {:ok, {addr, _}} = :inet.sockname(agent)
+      :ok = :gen_udp.send(sender, addr, manager_port, v2c(:"get-response", community, id))
+      {Task.await(task), manager_port}
+    end
+
+    defp drops do
+      {:ok, drops} = :snmpm_config.get_stats_counter(:netIfMsgInDrops)
+      drops
+    end
+
+    test "takes in a reply from the address and the port of the target only", ctx do
+      target = name(ctx.test)
+      {agent, port} = udp({127, 0, 0, 1})
+      {stranger, _} = udp({127, 0, 0, 2})
+      {other_port, _} = udp({127, 0, 0, 1})
+      :ok = Snmp.register(target, {127, 0, 0, 1}, %{snmp(ctx) | port: port})
+      before = drops()
+
+      # The request-id is right, and so is the community.
+      assert {%{status: :timeout}, _} = answer_from(target, agent, stranger)
+      assert {%{status: :timeout}, _} = answer_from(target, agent, other_port)
+      assert drops() - before == 2
+
+      assert {%{status: :ok, snmp: %{varbinds: [{@sys_uptime, :TimeTicks, 4242}]}}, _} =
+               answer_from(target, agent, agent)
+    end
+
+    test "drops what comes from another sender, with no log and no answer", ctx do
+      target = name(ctx.test)
+      {agent, port} = udp({127, 0, 0, 1})
+      {stranger, _} = udp({127, 0, 0, 2})
+      :ok = Snmp.register(target, {127, 0, 0, 1}, %{snmp(ctx) | port: port})
+      {_, manager_port} = answer_from(target, agent, agent)
+
+      datagrams =
+        ["not SNMP"] ++
+          for type <- [:"snmpv2-trap", :"inform-request", :"get-request", :"get-response"],
+              do: v2c(type, ~c"public", 1)
+
+      before = drops()
+
+      log =
+        capture_log(fn ->
+          for datagram <- datagrams,
+              do: :ok = :gen_udp.send(stranger, {127, 0, 0, 1}, manager_port, datagram)
+
+          assert :gen_udp.recv(stranger, 0, 300) == {:error, :timeout}
+        end)
+
+      assert log == ""
+      assert drops() - before == length(datagrams)
+    end
+
+    test "a registration again takes in the new address and port, not the old", ctx do
+      target = name(ctx.test)
+      {old, old_port} = udp({127, 0, 0, 1})
+      {new, new_port} = udp({127, 0, 0, 1})
+      :ok = Snmp.register(target, {127, 0, 0, 1}, %{snmp(ctx) | port: old_port})
+      :ok = Snmp.register(target, {127, 0, 0, 1}, %{snmp(ctx) | port: new_port})
+
+      assert {%{status: :timeout}, _} = answer_from(target, new, old)
+      assert {%{status: :ok, port: ^new_port}, _} = answer_from(target, new, new)
+    end
+
+    test "targets on one address and port keep it apart", ctx do
+      first = name(ctx.test, "first")
+      second = name(ctx.test, "second")
+      {agent, port} = udp({127, 0, 0, 1})
+      {_, elsewhere} = udp({127, 0, 0, 1})
+      :ok = Snmp.register(first, {127, 0, 0, 1}, %{snmp(ctx) | port: port})
+      :ok = Snmp.register(second, {127, 0, 0, 1}, %{snmp(ctx) | port: port})
+      :ok = Snmp.register(second, {127, 0, 0, 1}, %{snmp(ctx) | port: elsewhere})
+
+      assert {%{status: :ok}, _} = answer_from(first, agent, agent)
+    end
+
+    test "IPv6 too", ctx do
+      target = name(ctx.test)
+      {agent, port} = udp({0, 0, 0, 0, 0, 0, 0, 1})
+      {other_port, _} = udp({0, 0, 0, 0, 0, 0, 0, 1})
+      :ok = Snmp.register(target, {0, 0, 0, 0, 0, 0, 0, 1}, %{snmp(ctx) | port: port})
+
+      assert {%{status: :timeout}, _} = answer_from(target, agent, other_port)
+      assert {%{status: :ok}, _} = answer_from(target, agent, agent)
+    end
+
+    test "takes nothing in without its table" do
+      :ets.rename(Filter, Filter.Away)
+
+      try do
+        refute Filter.accept_recv(:transportDomainUdpIpv4, {{127, 0, 0, 1}, 161})
+      after
+        :ets.rename(Filter.Away, Filter)
+      end
     end
   end
 
