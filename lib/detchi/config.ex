@@ -10,6 +10,12 @@ defmodule Detchi.Config do
 
   @default_path "/etc/detchi/detchi.yml"
 
+  # The form of the names of targets, probes and credential profiles
+  # (docs/basic-design.md, 6.2). A target's name is also the name of its
+  # directory and files (Detchi.RecordFiles).
+  @name_form "[a-z0-9][a-z0-9._-]{0,62}"
+  @name_re Regex.compile!("\\A#{@name_form}\\z")
+
   @enforce_keys [:data_dir, :retention_days, :compression, :resolve_interval_ms, :targets]
   defstruct [:data_dir, :retention_days, :compression, :resolve_interval_ms, :targets]
 
@@ -42,6 +48,14 @@ defmodule Detchi.Config do
       Validator.validate(root)
     end
   end
+
+  @doc "Whether `text` has the form of a name of a target, a probe or a credential profile."
+  @spec name?(String.t()) :: boolean()
+  def name?(text), do: text =~ @name_re
+
+  @doc "The form of a name, as a regular expression to show in messages."
+  @spec name_form() :: String.t()
+  def name_form, do: "^#{@name_form}$"
 
   defp read(path) do
     case File.read(path) do

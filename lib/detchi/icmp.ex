@@ -15,6 +15,8 @@ defmodule Detchi.Icmp do
   alias Detchi.Config.Probe
   alias Detchi.NetError
 
+  import Detchi.IP, only: [family: 1, ttl_option: 1]
+
   @echo_request_v4 8
   @echo_reply_v4 0
   @echo_request_v6 128
@@ -100,14 +102,8 @@ defmodule Detchi.Icmp do
   defp name(:inet), do: "ICMP"
   defp name(:inet6), do: "ICMPv6"
 
-  defp family({_, _, _, _}), do: :inet
-  defp family({_, _, _, _, _, _, _, _}), do: :inet6
-
   defp open(:inet), do: :socket.open(:inet, :dgram, :icmp)
   defp open(:inet6), do: :socket.open(:inet6, :dgram, :"ipv6-icmp")
-
-  defp ttl_option(:inet), do: {:ip, :ttl}
-  defp ttl_option(:inet6), do: {:ipv6, :unicast_hops}
 
   defp echo_types(:inet), do: {@echo_request_v4, @echo_reply_v4}
   defp echo_types(:inet6), do: {@echo_request_v6, @echo_reply_v6}

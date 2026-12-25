@@ -33,8 +33,6 @@ defmodule Detchi.Writer do
   alias Detchi.Config.{Fingerprint, Target}
   alias Detchi.{Housekeeper, Record}
 
-  @version Mix.Project.config()[:version]
-
   # Added to the longest timeout of the target to give the time a file of
   # a past date is kept open.
   @grace_margin_ms 10_000
@@ -192,7 +190,14 @@ defmodule Detchi.Writer do
   @impl true
   def handle_call({:start, addr}, _from, state) do
     state = %{state | addr: addr, abandoned: 0}
-    record = %{event: :start, version: @version, config_hash: state.config_hash, addr: addr}
+
+    record = %{
+      event: :start,
+      version: Detchi.version(),
+      config_hash: state.config_hash,
+      addr: addr
+    }
+
     {:reply, :ok, put_line(state, now(state), record, false)}
   end
 
@@ -236,7 +241,7 @@ defmodule Detchi.Writer do
   # Supervisors stop the Writer with :shutdown; SIGTERM comes this way.
   @impl true
   def terminate(reason, state) do
-    if reason in [:normal, :shutdown] or match?({:shutdown, _}, reason),
+    if Detchi.shutdown?(reason),
       do: put_line(state, now(state), %{event: :stop, abandoned: state.abandoned})
 
     Enum.each(state.files, fn {_, fd} -> :file.close(fd) end)
@@ -311,7 +316,7 @@ defmodule Detchi.Writer do
           if file_opened? do
             record = %{
               event: :file_opened,
-              version: @version,
+              version: Detchi.version(),
               config_hash: state.config_hash,
               addr: state.addr,
               # The ts of the line that opened the file, so that it falls

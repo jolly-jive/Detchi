@@ -12,6 +12,8 @@ defmodule Detchi.Snmp.Discovery do
 
   require Record
 
+  import Detchi.IP, only: [family: 1]
+
   @hrl "snmp/include/snmp_types.hrl"
 
   # snmp_types.hrl defines message under an ifdef; this is the v3 form.
@@ -53,9 +55,6 @@ defmodule Detchi.Snmp.Discovery do
       :gen_udp.close(socket)
     end
   end
-
-  defp family({_, _, _, _}), do: :inet
-  defp family({_, _, _, _, _, _, _, _}), do: :inet6
 
   defp request(id) do
     params =

@@ -178,9 +178,7 @@ defmodule Detchi.Probe do
         {write(state, attempt.addr, result), 0}
 
       _ ->
-        if reason in [:normal, :shutdown] or match?({:shutdown, _}, reason),
-          do: {state, 1},
-          else: {state, 0}
+        if Detchi.shutdown?(reason), do: {state, 1}, else: {state, 0}
     end
   end
 

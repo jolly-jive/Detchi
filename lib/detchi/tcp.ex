@@ -19,6 +19,8 @@ defmodule Detchi.Tcp do
   alias Detchi.Config.Probe
   alias Detchi.NetError
 
+  import Detchi.IP, only: [family: 1, ttl_option: 1]
+
   @type result :: %{
           required(:ts) => integer(),
           required(:status) => :ok | :timeout | :refused | :unreachable,
@@ -58,12 +60,6 @@ defmodule Detchi.Tcp do
       :socket.close(socket)
     end
   end
-
-  defp family({_, _, _, _}), do: :inet
-  defp family({_, _, _, _, _, _, _, _}), do: :inet6
-
-  defp ttl_option(:inet), do: {:ip, :ttl}
-  defp ttl_option(:inet6), do: {:ipv6, :unicast_hops}
 
   defp connect(socket, sockaddr, timeout_ms) do
     ts = System.os_time(:microsecond)
