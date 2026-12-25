@@ -89,6 +89,55 @@ defmodule Detchi.EscriptTest do
     assert_receive {^port, {:exit_status, 0}}, 10_000
   end
 
+  # The lock of data_dir is held by a child of the VM, which goes away
+  # with the VM, SIGKILL included (docs/basic-design.md, 3).
+  @tag :tmp_dir
+  test "a second run on the same data_dir exits with 1", %{tmp_dir: dir} do
+    config = Path.join(dir, "detchi.yml")
+
+    File.write!(config, """
+    data_dir: #{dir}/data
+    targets: [{ name: t, host: 192.0.2.1, probes: [{ name: ssh, protocol: tcp, port: 22 }] }]
+    """)
+
+    {first, first_pid} = start_run(config)
+
+    try do
+      wait_started(dir)
+
+      assert {"detchi: another detchi run is using #{dir}/data (#{dir}/data/.detchi.lock is locked)\n",
+              1} == detchi(["run"], config)
+    after
+      System.cmd("kill", ["-KILL", Integer.to_string(first_pid)])
+    end
+
+    assert_receive {^first, {:exit_status, 137}}, 10_000
+
+    {second, second_pid} = start_run(config)
+
+    try do
+      refute_receive {^second, {:exit_status, _}}, 2_000
+    after
+      System.cmd("kill", ["-TERM", Integer.to_string(second_pid)])
+    end
+
+    assert_receive {^second, {:exit_status, 0}}, 10_000
+  end
+
+  defp start_run(config) do
+    port =
+      Port.open({:spawn_executable, @escript}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["run"],
+        env: [{~c"DETCHI_CONFIG", String.to_charlist(config)}]
+      ])
+
+    {:os_pid, os_pid} = Port.info(port, :os_pid)
+    {port, os_pid}
+  end
+
   # Collects the output of the port until a full line containing `text`
   # has come, or fails after 5 seconds.
   defp receive_until(port, acc, text) do

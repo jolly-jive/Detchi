@@ -30,6 +30,7 @@ Detchi writes every measurement as one line of JSON, in one file per target per 
 - "Today" is the date of the wall clock, and Detchi trusts it. If the clock is set more than `retention_days` days ahead when Detchi scans, **every file is deleted**, and cannot be brought back. A clock set back deletes nothing. Keep the clock right, and when it is set by hand, check it before starting Detchi (see [Operation](operation.md#starting)).
 - Lines written while the clock is ahead go to the files of those future dates. After the clock is set right, such a file is not compressed until its date comes, and is kept until `retention_days` after it. When the date comes, the lines of that day are added to it.
 - Detchi only touches files whose names follow the pattern above. Other files in `data_dir` are left alone.
+- `data_dir` also holds `.detchi.lock`, an empty file that keeps a second Detchi off the same records (see [Operation](operation.md#starting)). Leave it there.
 - Detchi rotates, compresses, and deletes the files itself. Do not use logrotate on them.
 
 A rough size: 100 probes every 60 seconds, at about 150 bytes a line, make about 20 MB a day, and a tenth of that with gzip.
