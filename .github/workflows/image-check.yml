@@ -1,6 +1,8 @@
 # Build the container image and check that its VM stays small where
-# `ulimit -n` is huge (test/image/check-memory.sh; docs/basic-design.md, 8).
-# The release workflow (docker.yml) runs the same check before it pushes.
+# `ulimit -n` is huge, and that its commands exit as they should: above
+# all, that `run` starts and keeps running, which needs `flock` in the
+# image (test/image/check-memory.sh; docs/basic-design.md, 8). The
+# release workflow (docker.yml) runs the same check before it pushes.
 
 name: Image check
 
@@ -31,7 +33,7 @@ jobs:
 
       # fs.nr_open of the runner is the kernel default (1048576); a host
       # with systemd and LimitNOFILE=infinity has 1073741816.
-      - name: Check the memory under a huge ulimit -n
+      - name: Check the memory and the exit statuses under a huge ulimit -n
         run: |
           sudo sysctl -w fs.nr_open=1073741816
           test/image/check-memory.sh detchi:check

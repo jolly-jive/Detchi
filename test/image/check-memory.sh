@@ -11,6 +11,11 @@
 # peak memory of the container (memory.peak of cgroup v2) is over
 # LIMIT_MB (200 by default).
 #
+# It also fails if a command exits with a status it should not. Above
+# all, `run` must keep running until it is stopped: it needs `flock` in
+# the image (Detchi.Lock), and the image of a run that cannot start must
+# not be pushed.
+#
 # Needs Docker with cgroup v2, and fs.nr_open of the host at least
 # 1073741816: no process can have a larger `ulimit -n` than that. systemd
 # raises it so; the kernel default is 1048576. To raise it:
@@ -69,11 +74,15 @@ chmod 644 "$dir/detchi.yml"
 
 failed=0
 
-# check NAME COMMAND: runs COMMAND in a new container of the image, then
-# prints the peak memory and the CPU time of that container.
+# check NAME STATUS COMMAND: runs COMMAND in a new container of the
+# image, then prints the peak memory and the CPU time of that container,
+# and the exit status of COMMAND. Fails if the peak is over LIMIT_MB, or
+# if the exit status is not STATUS; then the output of COMMAND goes to
+# stderr.
 check() {
   name=$1
-  command=$2
+  want=$2
+  command=$3
   # The memory limit keeps a regression from taking the host down; it
   # then shows as a peak at the limit, and fails all the same.
   result=$(docker run --rm \
@@ -82,10 +91,12 @@ check() {
     -v "$dir/detchi.yml:/etc/detchi/detchi.yml:ro" \
     --entrypoint sh "$image" -c "
       n=\$(ulimit -n)
-      $command >/dev/null 2>&1
+      { $command; } >/tmp/check.out 2>&1
+      status=\$?
       peak=\$(( \$(cat /sys/fs/cgroup/memory.peak) / 1048576 ))
       cpu=\$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat)
-      echo \"\$n \$peak \$cpu\"
+      [ \$status -eq $want ] || cat /tmp/check.out >&2
+      echo \"\$n \$peak \$cpu \$status\"
     ")
   set -- $result
   if [ "$1" != "$nofile" ]; then
@@ -97,16 +108,25 @@ check() {
     verdict=FAIL
     failed=1
   fi
-  printf '%-4s  %-14s  peak %5d MB  cpu %6d ms\n' "$verdict" "$name" "$2" "$(($3 / 1000))"
+  if [ "$4" -ne "$want" ]; then
+    verdict=FAIL
+    failed=1
+  fi
+  printf '%-4s  %-14s  peak %5d MB  cpu %6d ms  exit %3d (want %d)\n' \
+    "$verdict" "$name" "$2" "$(($3 / 1000))" "$4" "$want"
 }
 
-check --version "detchi --version"
-check check-config "detchi check-config"
-check status "detchi status -q"
-# Long enough to resolve the names and to send every kind of probe.
-check run "timeout -s TERM 10 detchi run"
+check --version 0 "detchi --version"
+check check-config 0 "detchi check-config"
+# 1: nothing has been written to data_dir, so every target is stale.
+check status 1 "detchi status -q"
+# run must still be running after 10 seconds, long enough to resolve the
+# names and to send every kind of probe, and then stop with 0 on SIGTERM.
+# A run that cannot start (with no flock in the image, say: Detchi.Lock)
+# exits with 1 at once; kill then fails, and so does the check.
+check run 0 'detchi run & pid=$!; sleep 10; kill -TERM $pid 2>/dev/null && wait $pid'
 
 if [ "$failed" -ne 0 ]; then
-  echo "peak memory over $limit_mb MB" >&2
+  echo "peak memory over $limit_mb MB, or an unexpected exit status" >&2
   exit 1
 fi
