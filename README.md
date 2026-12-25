@@ -30,6 +30,7 @@ Written in Elixir/OTP. Made to be built into [Koitohan](https://github.com/jolly
 - Linux.
 - Erlang/OTP 28 or later (zstd needs OTP 28). The escript does not include ERTS.
 - Elixir 1.19 or later, to build.
+- The `flock` command, from util-linux or BusyBox (the image has it).
 - For ICMP, `net.ipv4.ping_group_range` must include the group of the user (Detchi uses unprivileged ICMP sockets). The default of Docker is fine.
 
 ## Build and run

@@ -14,11 +14,16 @@ defmodule Detchi.CLI.Run do
   Before it starts, it checks that ICMP sockets can be opened for the
   ICMP probes (docs/basic-design.md, 4): if not, every ICMP line would be
   a failure, and the records would still look alive to `detchi status`.
+
+  It then takes the lock of `data_dir` (`Detchi.Lock`), and holds it
+  until the VM exits: a second `detchi run` on the same `data_dir` does
+  not start. If the lock is lost (its holder was killed), Detchi stops,
+  with exit status 1.
   """
 
   require Logger
 
-  alias Detchi.{CLI, Config, Icmp, Signals, Snmp}
+  alias Detchi.{CLI, Config, Icmp, Lock, Signals, Snmp}
   alias Detchi.Config.Issue
 
   @spec run() :: 1 | no_return()
@@ -35,12 +40,13 @@ defmodule Detchi.CLI.Run do
         Enum.each(warnings, &Logger.warning(Issue.format(&1, path)))
 
         with :ok <- check_icmp(config),
+             {:ok, lock} <- Lock.acquire(config.data_dir),
              {:ok, snmp_dir} <- Snmp.configure(System.tmp_dir!()) do
           Application.put_env(:detchi, :config, config)
           Application.put_env(:detchi, :snmp_dir, snmp_dir)
           Signals.install()
           {:ok, _} = Application.ensure_all_started(:detchi, :permanent)
-          Process.sleep(:infinity)
+          hold(lock, Lock.path(config.data_dir))
         else
           {:error, message} ->
             IO.puts(:stderr, "detchi: #{message}")
@@ -50,6 +56,17 @@ defmodule Detchi.CLI.Run do
       {:error, errors} ->
         CLI.print_issues(errors, path, :stderr)
         1
+    end
+  end
+
+  # This process owns the port of the lock, so the lock is held as long
+  # as it lives, which is until the VM exits.
+  defp hold(lock, path) do
+    receive do
+      {^lock, {:exit_status, status}} ->
+        Logger.error("lost the lock of #{path} (its holder exited with #{status}); stopping")
+        System.stop(1)
+        Process.sleep(:infinity)
     end
   end
 

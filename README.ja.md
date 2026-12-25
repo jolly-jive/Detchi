@@ -30,6 +30,7 @@ Elixir/OTP で書いています。[Koitohan](https://github.com/jolly-jive/Koit
 - Linux。
 - Erlang/OTP 28 以上(zstd に OTP 28 が要ります)。escript は ERTS を含みません。
 - ビルドには Elixir 1.19 以上。
+- `flock` コマンド。util-linux か BusyBox のもの(イメージには入っています)。
 - ICMP には、`net.ipv4.ping_group_range` が動かすユーザーのグループを含むこと(権限の要らない ICMP のソケットを使います)。Docker の既定の値で動きます。
 
 ## ビルドと実行

@@ -32,6 +32,7 @@ MIX_ENV=prod mix escript.build   # writes ./detchi
 
 - Building needs Elixir 1.19 or later and Erlang/OTP 28 or later.
 - Running needs Erlang/OTP 28 or later. The escript does not include ERTS, and its first line is `#! /usr/bin/env escript`, so `escript` must be on `PATH`.
+- `detchi run` also needs `/bin/sh` and the `flock` command on `PATH` (from util-linux, or BusyBox as on Alpine), to lock `data_dir` (see [Starting](#starting)).
 - Detchi runs on Linux only.
 
 To build a container image instead, see [Running in a container](#running-in-a-container).
@@ -62,8 +63,11 @@ The config file is `$DETCHI_CONFIG`, or `/etc/detchi/detchi.yml`.
 
 1. Reads and checks the config file. With errors, prints them to stderr and exits with 1. Warnings go to the log.
 2. Checks that it can open the ICMP sockets that the ICMP probes need. If not, prints why to stderr and exits with 1: `net.ipv4.ping_group_range` must include the group of the user.
-3. Writes the files of the SNMP manager of Erlang into a new directory `<temporary directory>/detchi-<OS pid>-<random>/`, readable only by its user, and removes them when it stops. The temporary directory is the first writable one of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, and, as a last resort, the current directory. If none is writable, Detchi exits with 1.
-4. Writes a `start` line to the file of each target, and starts measuring.
+3. Locks `data_dir`, so that a second `detchi run` cannot write to the same records: it makes `data_dir` if it is missing, and locks the file `<data_dir>/.detchi.lock` with `flock`. If another `detchi run` holds the lock, or `data_dir` or the lock cannot be made, prints why to stderr and exits with 1. The lock holds against another container on the same volume too.
+4. Writes the files of the SNMP manager of Erlang into a new directory `<temporary directory>/detchi-<OS pid>-<random>/`, readable only by its user, and removes them when it stops. The temporary directory is the first writable one of `TMPDIR`, `TEMP`, `TMP`, `/tmp`, and, as a last resort, the current directory. If none is writable, Detchi exits with 1.
+5. Writes a `start` line to the file of each target, and starts measuring.
+
+The lock is released when Detchi ends, however it ends, SIGKILL included: one left behind never keeps Detchi from starting. If the lock is lost while Detchi runs (the process that holds it, a child of Detchi, was killed), Detchi logs it, writes its `stop` lines, and exits with 1. `detchi check-config` and `detchi status` take no lock, and run alongside a running Detchi.
 
 The first measurement of a probe comes within its `interval` after the start, at the phase taken from its names (see [Configuration](configuration.md#probes)).
 
@@ -145,7 +149,7 @@ Things to know:
 
 | Where | What |
 | --- | --- |
-| `data_dir` | The records. Directories are 0755 and files 0644 whatever the umask is, so that other users can read and download them. |
+| `data_dir` | The records. Directories are 0755 and files 0644 whatever the umask is, so that other users can read and download them. Also `.detchi.lock`, an empty file for the lock (see [Starting](#starting)), which is left in place when Detchi stops. |
 | The temporary directory | The files of the SNMP manager, a few KB, removed at a stop by SIGTERM or SIGHUP. A stop by another signal (SIGINT, for example) leaves the directory behind, one for each such stop. |
 | stdout | The log. |
 | stderr | Errors that stop `detchi run` at startup, the output of `detchi check-config` when there are errors, and the errors and warnings of `detchi status`. |
@@ -229,7 +233,7 @@ docker compose logs -f
 What the settings are for:
 
 - **`TZ`**: the dates of the files and the offsets of `ts`.
-- **The volume at `data_dir`** holds the records. uid 1000 must be able to write to it. Create the directory before the first start: Docker creates a missing directory of a bind mount as root, and Detchi then cannot write (`dropping lines ... (eacces)` in the log).
+- **The volume at `data_dir`** holds the records. uid 1000 must be able to write to it. Create the directory before the first start: Docker creates a missing directory of a bind mount as root, and Detchi then cannot write, and exits at startup (`detchi: cannot create /var/lib/detchi/.detchi.lock (eacces)`).
 - **The config file** must be readable by uid 1000. It holds the SNMP credentials, so make it 0600, owned by uid 1000.
 - **`read_only: true`** works, with a tmpfs at `/tmp` (or `TMPDIR`) for the files of the SNMP manager.
 - **`security_opt: no-new-privileges:true`** and **`cap_drop: [ALL]`** work: Detchi needs no setuid and no capabilities.
