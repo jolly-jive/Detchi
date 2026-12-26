@@ -1,6 +1,6 @@
 # Run `mix test`, the escript tests included, on the Erlang and Elixir of
 # the image (the Dockerfile), on pull requests and pushes to main
-# (docs/basic-design.md, 8).
+# (docs/basic-design.md, 8). Credo and Dialyzer run beside them.
 
 name: Test
 
@@ -48,3 +48,49 @@ jobs:
       # not ours to count on. They run where the tests are run by hand.
       - name: Run the tests
         run: mix test --include escript --exclude network
+
+  # Credo and Dialyzer, with the default checks and flags; .credo.exs
+  # raises the limits on nesting and complexity.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        id: beam
+        with:
+          otp-version: "28"
+          elixir-version: "1.19"
+
+      - name: Get the dependencies
+        run: mix deps.get
+
+      - name: Run Credo
+        run: mix credo
+
+      # The PLTs take minutes to build. They are saved before the
+      # analysis, so that they are kept when it finds something.
+      - name: Restore the PLTs
+        id: plt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: _build/plts
+          key: plt-${{ runner.os }}-otp-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            plt-${{ runner.os }}-otp-${{ steps.beam.outputs.otp-version }}-elixir-${{ steps.beam.outputs.elixir-version }}-
+
+      - name: Build the PLTs
+        run: mix dialyzer --plt
+
+      - name: Save the PLTs
+        if: steps.plt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: _build/plts
+          key: ${{ steps.plt-cache.outputs.cache-primary-key }}
+
+      - name: Run Dialyzer
+        run: mix dialyzer --format github

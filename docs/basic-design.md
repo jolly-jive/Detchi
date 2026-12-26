@@ -405,7 +405,8 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
     - 残ること:登録した機器のアドレスとポートを両方偽り、要求の ID を当てた v2c の偽の応答は、通る。v2c には認証がないので、どのマネージャーでも防げない。v3 の認証付き(authNoPriv、authPriv)では、`snmpm` が応答の認証を確かめるはず(偽の応答では確かめていない)。利用者向けの文書(`docs/configuration.md` の「Credentials and safety」)に書いた。
     - テストで確かめたこと:ほかの送り元からのもの(解読できないもの、trap、inform、get-request、応答)が、ログも応答もなく捨てられること(`netIfMsgInDrops` で数える)。別のアドレスからと、同じアドレスの別のポートからの偽の応答が `timeout` になること。登録した機器の応答が `ok` になること。アドレスが変わったときに、新しいアドレスを通し、前のアドレスを通さないこと。同じアドレスとポートの2つの機器の片方を登録し直しても、もう片方は通ること。IPv6 でも同じこと。表がなければ何も通さないこと。フィルターがいつも通すように書き換えると、表のない場合と2つの機器の場合のほかは落ちる(確かめた)。
     - escript の `detchi run` でも、`snmp` が起動し、知らない送り元からのものがログを出さずに捨てられることを確かめた(2026-12-25)。
-  - **SNMP の行の `addr` と `port` は、`sync_get2` の直前に `snmpm:agent_info/2`(`taddress`)で読む。** 表のアドレス(3.1 節)は、測るかどうかの判断にだけ使う。Resolver は `snmpm` に登録してから表に入れるので、その間に測ると、表の古いアドレスを書いて新しいアドレスへ送ることになるため。
+  - **SNMP の行の `addr` と `port` は、`sync_get2` の直前に `snmpm:agent_info/2`(`address` と `port`)で読む。** 表のアドレス(3.1 節)は、測るかどうかの判断にだけ使う。Resolver は `snmpm` に登録してから表に入れるので、その間に測ると、表の古いアドレスを書いて新しいアドレスへ送ることになるため。
+    - 0.2.4 までは `taddress` で一度に読んでいた。`snmpm` はこれを受け付けるが、型(`agent_config_item()`)に `taddress` がない(OTP 27 と 29 で確かめた)。そのため Dialyzer が `measure/3` を「戻らない」と見なし、v3 の処理の大半を解析しなかった(8 節)。`address` と `port` は、どちらも `snmpm` が `taddress` から取り出して返す。2回に分けた読み取りの間に登録し直されると、古いアドレスと新しいポートが組み合わさりうるが、ポートは登録し直しの理由(アドレスの変化)では変わらない。
   - `sync_get2` の結果の振り分け
     - `noError` は `ok`。varbinds を書く。
     - `errorStatus` が 0 でなければ `error`(`reason` は `snmp`)。`rtt_us` は付け、varbinds は書かない(6.1 節)。
@@ -917,6 +918,12 @@ targets:
       - systemd のホストでは上がっているが、カーネルの既定は 1048576 で、GitHub のランナーもそうだった(2026-11-29)。
       - ワークフローでは、チェックの前に `sudo sysctl -w fs.nr_open=1073741816` を動かす。スクリプトは、足りなければ理由を出して止まる。
     - `image-check.yml` が PR と main への push で動かす。`docker.yml` も、push の前に同じチェックを動かす。手元でも、Docker があれば `test/image/check-memory.sh <イメージ>` で動かせる。
+  - 静的解析の Credo と Dialyzer(dialyxir)も、`test.yml` の別のジョブ(`lint`)で動かす(2026-12-26 に決めた。それまでは使っていなかった)。リリースの前に手元でも `mix credo` と `mix dialyzer` を動かす。
+    - どちらも開発用の依存(`only: [:dev, :test]`)。Dockerfile は `mix deps.get --only prod` なので、イメージには入らない。
+    - Credo は既定のモード(`--strict` ではない)。`.credo.exs` で、ネストの深さの上限を 2 から 4 に、循環的複雑度の上限を 9 から 10 に上げる。入れた時点のコードに合わせたもので、超えた 11 か所は、関数に切り出すより今の形のほうが読みやすいと判断した。`--strict` で増える指摘(alias の並び順など)は採らない。
+    - Dialyzer は既定のフラグ。`unmatched_returns` などを足すと 17 件出たが、`:ets.new` や `File.rm` の戻り値をわざと捨てている箇所と、型が少し広いだけの箇所で、不具合はなかった(2026-12-26)。
+    - 入れた時点で Dialyzer が出した警告は、どちらも OTP の `snmp` の型の誤りから来ていた。`agent_info/2` の `taddress`(5 節)はコードを直した。`snmpm_conf` の `write_*_config` は型では `ok` しか返さないが、ファイルを開けないと `{error, Reason}` を返す。これを受ける節は残し、その関数だけ `@dialyzer {:no_match, ...}` で警告を抑える。
+    - PLT(Erlang と Elixir の分、依存の分)は `_build/plts` に置く(`mix.exs`)。ワークフローは、OTP と Elixir の版、`mix.lock` をキーにしてキャッシュする。作るのに数分かかるので、解析で警告が出ても PLT は保存されるよう、解析の前に保存する。
 - リポジトリに **`Dockerfile`** を置く(2026-11-16 に決めた)。タグを取ってきて `docker build` すれば、そのまま動かせる。
   - 当初は、利用する側(Koitohan など)の Dockerfile がタグから escript をビルドする想定だった。Raspberry Pi で単独で常時動かすことになり、そのたびに Dockerfile を書く手間をなくすため、Detchi の側に置くことにした。利用する側は、これを使っても、自分で書いてもよい。
   - 多段のビルド。前の段(`elixir:1.19-otp-28-alpine`)で escript をビルドし、実行の段(`erlang:28-alpine`)へ写す。escript は ERTS を含まないので、素の Alpine では動かない。どちらのイメージも amd64 と arm64 に対応しているので、Raspberry Pi 5 の上でそのままビルドできる(2026-11-16 に、Raspberry Pi 5 でビルドと動作を確かめた。ビルドは土台のイメージがあれば約 20 秒、イメージは約 90MB)。

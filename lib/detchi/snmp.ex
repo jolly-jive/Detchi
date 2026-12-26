@@ -107,14 +107,16 @@ defmodule Detchi.Snmp do
   end
 
   defp bindable?(family) do
-    with {:ok, socket} <- :socket.open(family, :dgram, :udp) do
-      try do
-        :socket.bind(socket, %{family: family, addr: :any, port: 0}) == :ok
-      after
-        :socket.close(socket)
-      end
-    else
-      _ -> false
+    case :socket.open(family, :dgram, :udp) do
+      {:ok, socket} ->
+        try do
+          :socket.bind(socket, %{family: family, addr: :any, port: 0}) == :ok
+        after
+          :socket.close(socket)
+        end
+
+      _ ->
+        false
     end
   end
 
@@ -149,6 +151,9 @@ defmodule Detchi.Snmp do
     end
   end
 
+  # The specs of snmpm_conf say the writes return only :ok, but they
+  # return {:error, reason} when the file cannot be opened.
+  @dialyzer {:no_match, write: 2}
   defp write(file, fun) do
     case fun.() do
       :ok -> :ok
@@ -255,8 +260,10 @@ defmodule Detchi.Snmp do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
 
     {addr, port} =
-      case :snmpm.agent_info(agent, :taddress) do
-        {:ok, {addr, port}} -> {addr, port}
+      with {:ok, addr} <- :snmpm.agent_info(agent, :address),
+           {:ok, port} <- :snmpm.agent_info(agent, :port) do
+        {addr, port}
+      else
         {:error, reason} -> raise "cannot get the address of #{target} (#{describe(reason)})"
       end
 

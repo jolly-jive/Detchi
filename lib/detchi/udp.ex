@@ -111,16 +111,17 @@ defmodule Detchi.Udp do
     ts = System.os_time(:microsecond)
     started = System.monotonic_time(:microsecond)
 
-    with :ok <- :socket.send(socket, request) do
-      outcome = :socket.recv(socket, 0, timeout_ms)
-      rtt_us = System.monotonic_time(:microsecond) - started
+    case :socket.send(socket, request) do
+      :ok ->
+        outcome = :socket.recv(socket, 0, timeout_ms)
+        rtt_us = System.monotonic_time(:microsecond) - started
 
-      case outcome do
-        {:ok, _reply} -> %{ts: ts, status: :ok, rtt_us: rtt_us}
-        {:error, :timeout} -> %{ts: ts, status: :timeout, timeout_ms: timeout_ms}
-        {:error, errno} -> NetError.result(socket, errno, ts, local, rtt_us)
-      end
-    else
+        case outcome do
+          {:ok, _reply} -> %{ts: ts, status: :ok, rtt_us: rtt_us}
+          {:error, :timeout} -> %{ts: ts, status: :timeout, timeout_ms: timeout_ms}
+          {:error, errno} -> NetError.result(socket, errno, ts, local, rtt_us)
+        end
+
       {:error, errno} ->
         rtt_us = System.monotonic_time(:microsecond) - started
         NetError.result(socket, errno, ts, local, rtt_us)
