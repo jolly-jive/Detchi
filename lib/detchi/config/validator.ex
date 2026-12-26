@@ -65,6 +65,18 @@ defmodule Detchi.Config.Validator do
   @compressions %{"gzip" => :gzip, "zstd" => :zstd}
 
   @builtin_defaults %{interval_ms: 60_000, timeout_ms: 1_000, snmp_timeout_ms: 5_000}
+  @defaults_fields %{
+    "interval" => :interval_ms,
+    "timeout" => :timeout_ms,
+    "snmp_timeout" => :snmp_timeout_ms
+  }
+
+  # The defaults as the probes see them: each value with where it comes
+  # from, {:builtin, key} or {:defaults, key, pos}, so that a check that
+  # fails on inherited values can point at their source.
+  @builtin_ctx_defaults Map.new(@defaults_fields, fn {key, field} ->
+                          {field, {Map.fetch!(@builtin_defaults, field), {:builtin, key}}}
+                        end)
   @default_data_dir "/var/lib/detchi"
   @default_retention_days 1827
   @default_resolve_interval_ms 300_000
@@ -87,14 +99,14 @@ defmodule Detchi.Config.Validator do
 
   defp top(m, pos, path) do
     {defaults, defaults_issues} =
-      optional(m, "defaults", path, @builtin_defaults, &defaults/2)
+      optional(m, "defaults", path, @builtin_ctx_defaults, &defaults/2)
 
     {credentials, credential_issues} = optional(m, "credentials", path, %{}, &credentials/2)
 
     # A broken defaults section is reported once; the probes are then
     # checked against the built-in defaults.
     ctx = %{
-      defaults: if(defaults == :invalid, do: @builtin_defaults, else: defaults),
+      defaults: if(defaults == :invalid, do: @builtin_ctx_defaults, else: defaults),
       credentials: credentials
     }
 
@@ -109,20 +121,41 @@ defmodule Detchi.Config.Validator do
         targets: required(m, "targets", path, pos, &targets(&1, &2, ctx))
       )
 
-    issues = defaults_issues ++ credential_issues ++ issues
+    issues = defaults_issues ++ credential_issues ++ merge_inherited(issues)
     if fields == :invalid, do: {:invalid, issues}, else: {struct!(Config, fields), issues}
   end
 
   defp defaults(node, path) do
     with_map(node, path, @defaults_keys, fn m, _pos, path ->
-      collect(
-        interval_ms: optional(m, "interval", path, @builtin_defaults.interval_ms, &duration/2),
-        timeout_ms: optional(m, "timeout", path, @builtin_defaults.timeout_ms, &duration/2),
-        snmp_timeout_ms:
-          optional(m, "snmp_timeout", path, @builtin_defaults.snmp_timeout_ms, &duration/2)
-      )
+      collect(Enum.map(@defaults_fields, fn {key, field} -> {field, default(m, key, path)} end))
     end)
   end
+
+  defp default(m, key, path) do
+    case optional(m, key, path, nil, &duration/2) do
+      {nil, []} -> {Map.fetch!(@builtin_ctx_defaults, Map.fetch!(@defaults_fields, key)), []}
+      {:invalid, issues} -> {:invalid, issues}
+      {ms, issues} -> {{ms, {:defaults, key, value_pos(m, key)}}, issues}
+    end
+  end
+
+  # A check that fails on values the probes inherit from defaults is
+  # reported at defaults, once for each probe (see timeout_issues/5).
+  # Reports it once, with the number of probes.
+  defp merge_inherited(issues) do
+    {inherited, rest} = Enum.split_with(issues, &Keyword.has_key?(&1.detail, :probes))
+    counts = Enum.frequencies_by(inherited, &without_probes/1)
+
+    merged =
+      inherited
+      |> Enum.map(&without_probes/1)
+      |> Enum.uniq()
+      |> Enum.map(&%{&1 | detail: &1.detail ++ [probes: Map.fetch!(counts, &1)]})
+
+    rest ++ merged
+  end
+
+  defp without_probes(issue), do: %{issue | detail: Keyword.delete(issue.detail, :probes)}
 
   # Returns a map of profile name => %Credential{} | :invalid, so that a
   # reference to a broken profile is not reported a second time.
@@ -350,12 +383,16 @@ defmodule Detchi.Config.Validator do
           ] ++ protocol_fields(protocol, m, pos, path)
         )
 
-      fields = fill_probe_defaults(fields, ctx.defaults)
+      {fields, origins} = fill_probe_defaults(fields, ctx.defaults)
 
       issues =
         issues ++
-          when_valid(fields, [:interval_ms, :timeout_ms], &timeout_issues(&1, m, pos, path)) ++
-          when_valid(fields, [:interval_ms], &ntp_issues(&1, m, pos, path))
+          when_valid(
+            fields,
+            [:interval_ms, :timeout_ms],
+            &timeout_issues(&1, origins, m, pos, path)
+          ) ++
+          when_valid(fields, [:interval_ms], &ntp_issues(&1, origins, m, pos, path))
 
       if valid?(fields), do: {struct!(Probe, fields), issues}, else: {:invalid, issues}
     end)
@@ -373,14 +410,22 @@ defmodule Detchi.Config.Validator do
   defp protocol_fields("snmp", m, pos, path), do: [oids: required(m, "oids", path, pos, &oids/2)]
   defp protocol_fields(_, _m, _pos, _path), do: []
 
+  # Returns the fields with the defaults filled in, and where interval_ms
+  # and timeout_ms come from: :probe, or the origin of the default.
   defp fill_probe_defaults(fields, defaults) do
-    timeout =
+    {interval, interval_origin} =
+      case fields do
+        %{interval_ms: nil} -> defaults.interval_ms
+        %{interval_ms: interval} -> {interval, :probe}
+      end
+
+    {timeout, timeout_origin} =
       case fields do
         %{timeout_ms: nil, protocol: :snmp} -> defaults.snmp_timeout_ms
         # Which default applies is unknown; the protocol is reported.
-        %{timeout_ms: nil, protocol: :invalid} -> :invalid
+        %{timeout_ms: nil, protocol: :invalid} -> {:invalid, nil}
         %{timeout_ms: nil} -> defaults.timeout_ms
-        %{timeout_ms: timeout} -> timeout
+        %{timeout_ms: timeout} -> {timeout, :probe}
       end
 
     port =
@@ -392,29 +437,84 @@ defmodule Detchi.Config.Validator do
           Map.get(fields, :port)
       end
 
-    fields
-    |> Map.update!(:interval_ms, &(&1 || defaults.interval_ms))
-    |> Map.put(:timeout_ms, timeout)
-    |> Map.put(:port, port)
+    fields =
+      fields
+      |> Map.put(:interval_ms, interval)
+      |> Map.put(:timeout_ms, timeout)
+      |> Map.put(:port, port)
+
+    {fields, %{interval_ms: interval_origin, timeout_ms: timeout_origin}}
   end
 
-  defp timeout_issues(%{interval_ms: interval, timeout_ms: timeout}, _m, _pos, _path)
+  # When neither value is set on the probe, the check failed on defaults
+  # alone: it is reported at defaults, at the key the probes inherit
+  # (timeout first), and merged over the probes by merge_inherited/1.
+  # Otherwise it is reported at the key the probe sets (timeout first).
+  # The message tells where each value comes from (docs/basic-design.md,
+  # 7.3).
+  defp timeout_issues(%{interval_ms: interval, timeout_ms: timeout}, _origins, _m, _pos, _path)
        when timeout < interval,
        do: []
 
-  defp timeout_issues(_fields, m, pos, path) do
-    # Points at whichever of the two the probe sets, else at the probe.
-    at = value_pos(m, "timeout") || value_pos(m, "interval") || pos
-    [issue(path ++ ["timeout"], at, :timeout_too_long)]
+  defp timeout_issues(fields, origins, m, pos, path) do
+    case inherited_at([origins.timeout_ms, origins.interval_ms]) do
+      {key, at} ->
+        detail = timeout_detail(fields, origins, key) ++ [probes: 1]
+        [issue(["defaults", key], at, :timeout_too_long, detail: detail)]
+
+      nil ->
+        {key, at} =
+          Enum.find_value(["timeout", "interval"], {nil, pos}, fn key ->
+            if at = value_pos(m, key), do: {key, at}
+          end)
+
+        detail = timeout_detail(fields, origins, nil)
+        [issue(path ++ List.wrap(key), at, :timeout_too_long, detail: detail)]
+    end
   end
 
-  defp ntp_issues(%{service: :ntp, interval_ms: interval}, m, pos, path)
+  # Each value with a note on where it comes from, left out for the
+  # place the issue points at.
+  defp timeout_detail(fields, origins, at_key) do
+    for field <- [:timeout_ms, :interval_ms] do
+      {field, {Map.fetch!(fields, field), note(Map.fetch!(origins, field), at_key)}}
+    end
+  end
+
+  defp note(:probe, _at_key), do: nil
+  defp note({:defaults, key, _pos}, key), do: nil
+  defp note({:defaults, key, {line, _column}}, _at_key), do: {:defaults, key, line}
+  defp note({:builtin, key}, _at_key), do: {:builtin, key}
+
+  # The key and position in defaults to report at, when no value comes
+  # from the probe and one comes from the defaults section.
+  defp inherited_at(origins) do
+    if :probe not in origins do
+      Enum.find_value(origins, fn
+        {:defaults, key, pos} -> {key, pos}
+        _ -> nil
+      end)
+    end
+  end
+
+  defp ntp_issues(%{service: :ntp, interval_ms: interval}, origins, m, pos, path)
        when interval < @ntp_min_interval_ms do
-    at = value_pos(m, "interval") || pos
-    [issue(path ++ ["interval"], at, :ntp_interval_short, severity: :warning)]
+    case inherited_at([origins.interval_ms]) do
+      {key, at} ->
+        [
+          issue(["defaults", key], at, :ntp_interval_short,
+            severity: :warning,
+            detail: [probes: 1]
+          )
+        ]
+
+      nil ->
+        at = value_pos(m, "interval") || pos
+        [issue(path ++ ["interval"], at, :ntp_interval_short, severity: :warning)]
+    end
   end
 
-  defp ntp_issues(_fields, _m, _pos, _path), do: []
+  defp ntp_issues(_fields, _origins, _m, _pos, _path), do: []
 
   defp oids(node, path) do
     case list(node, path, &oid/2) do

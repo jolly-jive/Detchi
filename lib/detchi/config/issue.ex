@@ -4,8 +4,12 @@ defmodule Detchi.Config.Issue do
 
   An issue never holds text from the file (docs/basic-design.md, 7.1):
   `path` is made of schema keys, list indices and names that passed the
-  name rule, and `detail` holds only atoms and numbers chosen by Detchi.
+  name rule, and `detail` holds only atoms, numbers and schema keys
+  chosen by Detchi. A duration in `detail` is the number of milliseconds
+  Detchi took from the file, formatted again by Detchi.
   """
+
+  alias Detchi.Config.Duration
 
   @enforce_keys [:reason]
   defstruct severity: :error, path: [], line: nil, column: nil, reason: nil, detail: []
@@ -82,9 +86,37 @@ defmodule Detchi.Config.Issue do
   defp message(:unknown_credential, _), do: "no such credential"
   defp message(:family_mismatch, _), do: "does not match the address family of host"
   defp message(:snmp_missing, _), do: "SNMP probes need the snmp settings of the target"
-  defp message(:timeout_too_long, _), do: "timeout must be shorter than interval"
 
-  defp message(:ntp_interval_short, _),
-    do:
-      "interval is shorter than 8s; NTP servers you do not run may rate-limit or drop the queries"
+  defp message(:timeout_too_long, detail) do
+    text =
+      "timeout (#{value(detail[:timeout_ms])}) must be shorter than " <>
+        "interval (#{value(detail[:interval_ms])})"
+
+    case detail[:probes] do
+      nil -> text
+      1 -> text <> "; 1 probe sets neither timeout nor interval"
+      n -> text <> "; #{n} probes set neither timeout nor interval"
+    end
+  end
+
+  defp message(:ntp_interval_short, detail) do
+    which =
+      case detail[:probes] do
+        nil -> ""
+        1 -> " for 1 NTP probe that sets no interval"
+        n -> " for #{n} NTP probes that set no interval"
+      end
+
+    "interval is shorter than 8s#{which}; NTP servers you do not run may rate-limit or drop the queries"
+  end
+
+  # A value with a note on where it comes from, if not from where the
+  # issue points.
+  defp value({ms, nil}), do: Duration.format(ms)
+
+  defp value({ms, {:defaults, key, line}}),
+    do: "#{Duration.format(ms)}, from defaults.#{key} on line #{line}"
+
+  defp value({ms, {:builtin, key}}),
+    do: "#{Duration.format(ms)}, the built-in default of defaults.#{key}"
 end

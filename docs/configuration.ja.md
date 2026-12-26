@@ -123,6 +123,13 @@ $ detchi check-config
 
 `timeout` は SNMP には適用しません。1か所で `timeout` を書いて、SNMP まで黙って短くなることを防ぐためです。測定に書いた `timeout` は、どのプロトコルでもそれが勝ちます。
 
+測定の確かめ(`timeout` が `interval` より短いこと、NTP の `interval` の警告)が、`defaults` や組み込みの既定から受け継いだ値だけで引っかかったときは、測定ごとには出さず、`defaults` のキーの位置に1回だけ、当てはまる測定の数を添えて出します。値の片方を測定に書いていれば、測定のそのキーの位置に出し、もう片方の値の出どころをメッセージに書きます。
+
+```
+/etc/detchi/detchi.yml:3:12: error: defaults.timeout: timeout (4s) must be shorter than interval (3s, from defaults.interval on line 2); 2 probes set neither timeout nor interval
+/etc/detchi/detchi.yml:15:19: error: targets[0].probes[1].interval: timeout (4s, from defaults.timeout on line 3) must be shorter than interval (2s)
+```
+
 ## credentials
 
 名前を付けた SNMP の資格情報です。機器の `snmp.credential` から名前で参照します。

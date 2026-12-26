@@ -772,6 +772,16 @@ targets:
 
 - **単位付きの文字列**で書く(`500ms`、`60s`、`5m`)。単位のない数値は誤り(ミリ秒と秒の取り違えを防ぐ)。NexPinger は単位のないミリ秒だが、Detchi の間隔は分の単位が主になるので変えた。
 - `timeout` は `interval` より短いこと(同じ測定の要求が重ならないように)。
+- この確かめと NTP の `interval` の警告(4.1 節)が、`defaults` や組み込みの既定値から受け継いだ値で引っかかったときの出し方(2026-12-26 に決めた)。
+  - 以前は、測定の位置に出していた。たとえば `defaults.interval: 1s` とすると、`timeout` も `interval` も書いていない測定ごとに `timeout must be shorter than interval` が出て(サンプルでは 7 件)、原因の `defaults` は一度も出てこなかった。値そのものの誤り(`defaults.interval: abc` など)は、もとから書いた場所で1回だけ出る。
+  - 既定値を埋めるときに、値の出どころ(測定、`defaults` の位置、組み込み)も持つ。
+  - 測定にどちらの値も書いていなければ、`defaults` の側で、受け継いだキー(`timeout` を先に)の位置に1回だけ出し、当てはまる測定の数を添える。測定ごとには出さない。組み込みの既定値どうしは引っかからない(`interval` の 60s に対して 1s と 5s)ので、このとき `defaults` に書いたキーが必ず1つはある。
+    - 例:`defaults.interval: timeout (1s, the built-in default of defaults.timeout) must be shorter than interval (1s); 3 probes set neither timeout nor interval`
+    - SNMP の測定は `snmp_timeout` を受け継ぐので、同じ `defaults.interval` に、ICMP などの分と SNMP の分が別の行で出ることがある。
+  - 片方を測定に書いていれば、測定の側で、書いたキー(`timeout` を先に)の位置に出し、もう片方の出どころを文に書く。位置の項(`targets[0].probes[1].interval` など)も、指したキーに合わせる(以前は、`interval` を指していても `.timeout` だった)。
+    - 例:`targets[0].probes[1].interval: timeout (4s, from defaults.timeout on line 3) must be shorter than interval (2s)`
+  - 文に出す値は、Detchi がミリ秒の数から書き直したもの(`1000ms` と書いても `1s`)。行番号とともに Detchi が作った値なので、ファイルの文字列を引かない決まり(7.1 節)に反しない。
+  - NTP の警告も同じ。`defaults.interval` を受け継いだ NTP の測定の分は、`defaults.interval` の位置に1回だけ、測定の数を添えて出す(`interval is shorter than 8s for 2 NTP probes that set no interval; ...`)。
 - 6.2 節の「前日のファイルを開いておく時間」は、機器ごとに、その機器の測定のいちばん長い `timeout` から決まる。
 
 ### 7.4 既定値(案)
@@ -1065,11 +1075,7 @@ Koitohan は、Detchi がリリースされたら組み込む予定で、組み�
   - 提供する機能(整形、統計処理、可視化、チャート、警告のどこまでか)と形(CLI、ウェブ画面など)。
   - Koitohan に組み込むか、どう組み込むか。
 - 設定ファイルの細部(7 節のたたき台の残り)。
-  - 受け継いだ値が誤りになったときの文(7.1 節)。今の文でも原因はたどれるので、急がない。
-    - 値そのものの誤り(`defaults.interval: abc` など)は、書いた場所で1回だけ出る。困るのは、フィールドにまたがる確かめ(`timeout` < `interval`、NTP の `interval` の警告)が、`defaults` や組み込みの既定値から受け継いだ値で引っかかる場合。
-    - たとえば `defaults.interval: 1s` とすると、`timeout` も `interval` も書いていない測定ごとに `timeout must be shorter than interval` が出る(サンプルでは 7 件)。位置は測定そのものを指し、原因の `defaults` は一度も出てこない(2026-10-25 に確かめた)。
-    - 案:既定値を埋めるときに、値の出どころ(測定、`defaults` の位置、組み込み)も持つ。引っかかった値がすべて `defaults` から来ていれば、`defaults` の側で1回だけ出し、測定ごとには出さない。混ざっていれば測定の側で出し、文に出どころを書く(`timeout (1s, from defaults.timeout on line 9)` など)。ミリ秒の数と行番号は Detchi が作った値なので、ファイルの文字列を引かない決まりに反しない。
-    - YAML のエイリアス(`*switch` など)で使い回した測定の誤りは、アンカーの位置を指すので、同じ位置が `targets[1]` と `targets[2]` で2回出る。エイリアスの位置も示すには、`yamerl_constr` が返す木にはエイリアスの情報が残らないので、パーサーのトークンを見る別の作業が要る。
+  - YAML のエイリアス(`*switch` など)で使い回した測定の誤りは、アンカーの位置を指すので、同じ位置が `targets[1]` と `targets[2]` で2回出る。エイリアスの位置も示すには、`yamerl_constr` が返す木にはエイリアスの情報が残らないので、パーサーのトークンを見る別の作業が要る。
 - RTT の精度(3.1 節)。最初の版は BEAM の単調な時計で測るので、Raspberry Pi が重いときは、受け取ってから Attempt が動くまでの遅れが RTT に乗る。気になるなら、カーネルの受信時刻(`SO_TIMESTAMPNS` の制御メッセージ)を使う。OTP の `socket` で取れるか、送った時刻とどう比べるかは未確認。
 - プッシュ型の時刻の扱い(6.1 節。暫定の決め。実機で確かめて考え直す)。
 - SNMP のインデックスと実体の対応が変わることへの対処。
