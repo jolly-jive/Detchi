@@ -8,7 +8,7 @@
 
 Elixir/OTP で書いています。[Koitohan](https://github.com/jolly-jive/Koitohan)(Raspberry Pi で動く、ネットワーク機器向けの小さな管理サーバ)に組み込むために作っていますが、Koitohan には依存しません。
 
-*最新のリリースは [v0.2.3](https://github.com/jolly-jive/Detchi/releases/tag/v0.2.3) です。*
+*最新のリリースは [v0.2.4](https://github.com/jolly-jive/Detchi/releases/tag/v0.2.4) です。*
 
 ## 名前
 
