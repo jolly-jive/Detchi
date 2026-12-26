@@ -253,7 +253,19 @@ flowchart LR
   - 識別子と checksum は、カーネルが書き換える。ICMPv6 だけでなく ICMPv4 でも、checksum を 0 のまま送れば応答が返った(2026-10-26 に確かめた)。Detchi は checksum を計算しない。
   - 系列番号はランダム、データは 32 バイトのランダムなバイト列(NexPinger と同じ)。受けた応答の type、系列番号、データが送ったものと合うものだけを応答とし、合わないものは読み捨てて待ち続ける。データの大きさは設定の項目にしない。
   - TTL(hop limit)、DF、TOS は OS の既定のまま。TTL はテストのときだけ変えられる口を置く(Time Exceeded を手元で起こすため)。
-  - 送るときに errno が返ったとき(手元に経路がない `enetunreach` など)は、`reason` が `errno` の行にする。`econnrefused` は `refused`、`ehostunreach`、`enetunreach`、`ehostdown`、`enetdown` は `unreachable`、ほかは `internal`(errno はログに出す)。
+  - 送るときに errno が返ったとき(手元に経路がない `enetunreach` など)は、`reason` が `errno` の行にする。`econnrefused` は `refused`、`ehostunreach`、`enetunreach`、`ehostdown`、`enetdown`、`eperm` は `unreachable`、ほかは `internal`(errno はログに出す)。ただし、send が失敗したときも誤りのキューを読み、ICMP の誤りがあれば、受信のとき(下)と同じく `reason` が `icmp` の行にする。
+  - **手元のファイアウォール**(Detchi のホストかコンテナの、nftables の OUTPUT など)に止められたとき。Koitohan は行き先を `DEVICE_NETWORKS` に絞る予定(9.3 節)なので、その外を測定に入れると起きる。
+    - 2026-12-26 に、ICMP、TCP、UDP の IPv4 と IPv6 で確かめた。手元の WSL2(カーネル 6.18)では、ユーザーの名前空間(`unshare -rn`)にダミーのインターフェースを作って、ラズパイ(6.18.65)では、0.2.3 のイメージの使い捨てのコンテナ(`--cap-add NET_ADMIN`)に veth を作って、その中で規則を入れた。下の結果は両方で同じ。
+    - `drop`:ICMPv4 と UDP(v4、v6)は、send がすぐに `eperm` を返す。誤りのキューは空。ICMPv6 は send が成功して `timeout` になる(ping のソケットの IPv6 の送信は、失敗を呼び出し元に返さないと見られる)。TCP は、connect が SYN を送り直し続けて `timeout` になる(10 秒待っても `eperm` は返らなかった)。
+    - `reject with icmpx admin-prohibited`:ICMPv4 と UDP(v4、v6)は、send がすぐに `eperm` を返し、そのときには誤りのキューに自分からの ICMP(ICMPv4 は type 3 code 13、ICMPv6 は type 1 code 1)が入っている。ICMPv6 は受信が `eacces`、TCP は connect が `ehostunreach`(IPv6 は `eacces`)を返し、誤りのキューに同じ ICMP が入っている。
+    - `reject with tcp reset`(TCP だけ):`econnrefused` で `refused`(`rtt_us` は約 100µs)。宛先からの RST と区別できない。
+    - `eperm` は send でだけ返り、connect では返らなかった。
+  - 0.2.3 までは、`eperm` が `internal` になり、send が失敗したときは誤りのキューを読まなかった。そのため `drop` でも `reject` でも、ICMPv4 と UDP の行は `internal` になり、1回ごとにログに `[error]` が2つ(Task の異常終了と `attempt failed`)出ていた。
+    - `eperm` は、`status` を `error` にする案もあったが、`unreachable` にした(2026-12-26)。`drop` と `reject` のどちらで止めても、`status` がそろうため。手元で止めたことは、`errno` が `eperm` であることか、`from` が自分のアドレスであることで分かる。
+    - send の失敗で誤りのキューを読むので、`reject` なら、ICMP、TCP、UDP のどれも `reason` が `icmp` の `unreachable`(`from` は自分。6.1 節の決めどおり `rtt_us` は付けない)にそろう。
+    - ただし、ICMP の誤りを作る速さにはカーネル全体の上限(`net.ipv4.icmp_msgs_per_sec` が既定で毎秒 1000、`icmp_msgs_burst` が 50)があり、超えると ICMP が作られず、`errno` が `eperm` の `unreachable` になる。手元の WSL2 で、間を空けずに 200 回送ると、ICMPv4 で 142 回、UDP で 185 回がそうなった(IPv6 は 200 回とも `icmp`)。10 ms ずつ空けると、200 回とも `icmp` だった(読むのが間に合わないのではない)。測定の頻度では、まず起きない。どちらでも `unreachable` なので、受け入れる。
+    - `drop` の ICMPv6 と TCP は、宛先が応答しないのと区別できない(`timeout`)。`reject with tcp reset` も、宛先の RST と区別できない。どちらも直す手段がないので、受け入れて、利用者向けの文書(`docs/records.md`)に書く。
+    - send の失敗で誤りのキューを読む経路は、ファイアウォールの規則がないと起きないので、テストにしない(root か名前空間が要る)。`errno` の振り分けは、`test/detchi/net_error_test.exs` で確かめる。
   - **`detchi run` は、起動のときに ICMP のソケットを開けるか確かめ、開けなければ起動しない**(標準エラー出力に理由を出し、終了コード 1)。`ping_group_range` の外で動かすと、すべての ICMP の行が失敗になり、記録が書かれ続けるので `detchi status` でも気づけないため。確かめるのは、ICMP の測定がある機器が使うアドレスの族だけ。`family` が `ipv6` の機器と `host` が IPv6 のアドレスの機器は IPv6、ほかは IPv4(`auto` は A を先に引くので IPv4。AAAA だけの名前で IPv6 が開けなければ、その行は `internal` になる)。起動したあとで開けなくなったら、`internal` の行を書く。
 - ICMP、TCP、UDP のソケットには、いつも `IP_RECVERR`(IPv6 は `IPV6_RECVERR`)を付ける。
   - 付けないと、Linux は ICMP の誤りのうち「致命的」とするもの(Port Unreachable など)しかソケットに伝えない。Time Exceeded や、ルーターがよく返す Host Unreachable、Net Unreachable は伝わらず、`timeout` として記録されてしまう(2026-10-24 に、ICMP、ICMPv6、UDP のソケットで確かめた)。
@@ -341,7 +353,7 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
     - 止める方法はない。`TCP_SYNCNT` は OTP の `socket` が受け付けず(`{invalid, {socket_option, {tcp, syncnt}}}`。OTP 29 で確かめた)、受け付けても最小が 1 なので、1回は送り直す。
     - そのまま受け入れ、1 秒を超える RTT には SYN の再送が入っているかもしれないことを、利用者向けの文書に書く。
 - 相手のログに残ることがある。sshd などは、つないで切るたびに `Connection closed by ... [preauth]` のような行を書く。60 秒ごとなら1日に 1440 行。fail2ban のような仕組みや、機器のログインの失敗の数え方に引っかかることもある。文書に書く。
-- errno の振り分けは ICMP と同じ(4 節。`econnrefused` は `refused`、`ehostunreach`、`enetunreach`、`ehostdown`、`enetdown` は `unreachable`、ほかは `internal`)。
+- errno の振り分けは ICMP と同じ(4 節。`econnrefused` は `refused`、`ehostunreach`、`enetunreach`、`ehostdown`、`enetdown`、`eperm` は `unreachable`、ほかは `internal`)。手元のファイアウォールに `drop` で止められると、`eperm` は返らず `timeout` になる(4 節)。
 - 権限は要らないので、ICMP のような起動のときの確認(4 節)はしない。
 - テストの注意:WSL2 の mirrored のネットワークでは、127.0.0.1 の閉じたポートへの SYN が Windows に回り、RST が返らずにタイムアウトする(2026-10-27 に確かめた)。127.0.0.2 と `::1` では RST が返るので、テストではそちらを使う。`timeout` は、`backlog` を 0 にして accept しないリスナー(受け付けの列が一杯になると SYN を捨てる)で、手元で毎回同じに起こせる。
 
@@ -544,7 +556,7 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
 
   | `reason` | 場面 | 項目 | `status` |
   | --- | --- | --- | --- |
-  | `errno` | OS のソケットの誤りで、ICMP の詳しいことがないもの(TCP の RST、手元に経路がない、など) | `errno` | `refused`、`unreachable` |
+  | `errno` | OS のソケットの誤りで、ICMP の詳しいことがないもの(TCP の RST、手元に経路がない、手元のファイアウォールが捨てた、など) | `errno` | `refused`、`unreachable` |
   | `icmp` | ICMP、TCP、UDP の測定に ICMP の誤りが返った(誤りのキューから読めたとき。4 節) | `type`、`code`、`from` | `refused`(Port Unreachable)、`unreachable`(それ以外) |
   | `snmp` | 応答の `errorStatus` が 0 でない | `error_status`、`error_index` | `error` |
   | `snmp_report` | v3 の report PDU が返った(`usmStatsWrongDigests` など) | `oid` | `error` |
@@ -1043,9 +1055,6 @@ Koitohan は、Detchi がリリースされたら組み込む予定で、組み�
     - たとえば `defaults.interval: 1s` とすると、`timeout` も `interval` も書いていない測定ごとに `timeout must be shorter than interval` が出る(サンプルでは 7 件)。位置は測定そのものを指し、原因の `defaults` は一度も出てこない(2026-10-25 に確かめた)。
     - 案:既定値を埋めるときに、値の出どころ(測定、`defaults` の位置、組み込み)も持つ。引っかかった値がすべて `defaults` から来ていれば、`defaults` の側で1回だけ出し、測定ごとには出さない。混ざっていれば測定の側で出し、文に出どころを書く(`timeout (1s, from defaults.timeout on line 9)` など)。ミリ秒の数と行番号は Detchi が作った値なので、ファイルの文字列を引かない決まりに反しない。
     - YAML のエイリアス(`*switch` など)で使い回した測定の誤りは、アンカーの位置を指すので、同じ位置が `targets[1]` と `targets[2]` で2回出る。エイリアスの位置も示すには、`yamerl_constr` が返す木にはエイリアスの情報が残らないので、パーサーのトークンを見る別の作業が要る。
-- 手元のファイアウォールに落とされたときの errno(`eperm`)の扱い。
-  - Koitohan は nftables で行き先を `DEVICE_NETWORKS` に絞る予定(9.3 節)。絞った外への測定は、手元の OUTPUT で落とされて `eperm` が返りうる。いまの振り分け(4 節)では `internal` になる。
-  - ICMP、TCP、UDP のどれにも当てはまる。`reason` が `errno` の行にして、`status` を `error` か `unreachable` にする案がある。どの呼び出し(connect、send)で、すぐ返るのか再送の後に返るのかは、root のある環境で確かめる。
 - RTT の精度(3.1 節)。最初の版は BEAM の単調な時計で測るので、Raspberry Pi が重いときは、受け取ってから Attempt が動くまでの遅れが RTT に乗る。気になるなら、カーネルの受信時刻(`SO_TIMESTAMPNS` の制御メッセージ)を使う。OTP の `socket` で取れるか、送った時刻とどう比べるかは未確認。
 - プッシュ型の時刻の扱い(6.1 節。暫定の決め。実機で確かめて考え直す)。
 - SNMP のインデックスと実体の対応が変わることへの対処。

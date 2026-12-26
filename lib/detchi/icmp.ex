@@ -142,7 +142,8 @@ defmodule Detchi.Icmp do
         )
 
       {:error, errno} ->
-        NetError.errno_result(errno, ts)
+        rtt_us = System.monotonic_time(:microsecond) - started
+        NetError.result(wait.socket, errno, ts, wait.local, rtt_us)
     end
   end
 
