@@ -123,6 +123,13 @@ The values for probes that do not set them.
 
 `timeout` does not apply to SNMP, so that setting it in one place does not shorten the SNMP timeouts too. A `timeout` set on a probe wins, whatever the protocol.
 
+When a probe fails a check (`timeout` shorter than `interval`, or the warning on the `interval` of NTP) only with values it takes from `defaults` or the built-in defaults, the error is reported once, at the key in `defaults`, with the number of probes, not at each probe. When the probe sets one of the values, the error is reported at that key of the probe, and the message tells where the other value comes from:
+
+```
+/etc/detchi/detchi.yml:3:12: error: defaults.timeout: timeout (4s) must be shorter than interval (3s, from defaults.interval on line 2); 2 probes set neither timeout nor interval
+/etc/detchi/detchi.yml:15:19: error: targets[0].probes[1].interval: timeout (4s, from defaults.timeout on line 3) must be shorter than interval (2s)
+```
+
 ## credentials
 
 Named SNMP credentials, used by targets through `snmp.credential`.

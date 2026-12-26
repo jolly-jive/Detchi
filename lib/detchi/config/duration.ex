@@ -14,4 +14,15 @@ defmodule Detchi.Config.Duration do
       nil -> :error
     end
   end
+
+  @doc "Formats milliseconds as a duration in the largest unit that divides them."
+  @spec format(pos_integer()) :: String.t()
+  def format(ms) when is_integer(ms) and ms > 0 do
+    {unit, size} =
+      @units
+      |> Enum.sort_by(fn {_unit, size} -> -size end)
+      |> Enum.find(fn {_unit, size} -> rem(ms, size) == 0 end)
+
+    "#{div(ms, size)}#{unit}"
+  end
 end

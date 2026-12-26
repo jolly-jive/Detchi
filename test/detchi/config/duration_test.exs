@@ -15,4 +15,13 @@ defmodule Detchi.Config.DurationTest do
       assert Duration.parse(text) == :error, text
     end
   end
+
+  test "formats milliseconds in the largest unit that divides them" do
+    assert Duration.format(500) == "500ms"
+    assert Duration.format(1_500) == "1500ms"
+    assert Duration.format(1_000) == "1s"
+    assert Duration.format(90_000) == "90s"
+    assert Duration.format(300_000) == "5m"
+    assert Duration.format(7_200_000) == "2h"
+  end
 end

@@ -17,6 +17,17 @@ defmodule Detchi.Config.ValidatorTest do
     Enum.map(issues, &{Issue.format_path(&1.path), &1.reason})
   end
 
+  # The errors, or else the warnings, formatted with "f" for the file.
+  defp messages(yaml) do
+    issues =
+      case validate(yaml) do
+        {:ok, _config, warnings} -> warnings
+        {:error, errors} -> errors
+      end
+
+    Enum.map(issues, &Issue.format(&1, "f"))
+  end
+
   defp target(target_yaml) do
     "credentials: { c: { version: v2c, community: x } }\ntargets:\n  - " <> target_yaml
   end
@@ -313,7 +324,125 @@ defmodule Detchi.Config.ValidatorTest do
                "defaults: { snmp_timeout: 2m }\n" <>
                  probe("{ name: a, protocol: snmp, oids: [\"1.3\"] }")
              ) ==
-               [{"targets[0].probes[0].timeout", :timeout_too_long}]
+               [{"defaults.snmp_timeout", :timeout_too_long}]
+    end
+  end
+
+  describe "checks on values inherited from defaults" do
+    test "are reported once at defaults when no probe sets the values" do
+      yaml = """
+      defaults:
+        interval: 1s
+      targets:
+        - name: t
+          host: 192.0.2.1
+          probes:
+            - { name: a, protocol: icmp }
+            - { name: b, protocol: tcp, port: 22 }
+        - name: u
+          host: 192.0.2.2
+          probes:
+            - { name: a, protocol: icmp }
+      """
+
+      assert messages(yaml) == [
+               "f:2:13: error: defaults.interval: timeout (1s, the built-in default of " <>
+                 "defaults.timeout) must be shorter than interval (1s); " <>
+                 "3 probes set neither timeout nor interval"
+             ]
+    end
+
+    test "point at the timeout in defaults when both come from there" do
+      yaml = """
+      defaults:
+        interval: 3s
+        timeout: 4s
+      targets:
+        - { name: t, host: h, probes: [{ name: a, protocol: icmp }] }
+      """
+
+      assert messages(yaml) == [
+               "f:3:12: error: defaults.timeout: timeout (4s) must be shorter than " <>
+                 "interval (3s, from defaults.interval on line 2); " <>
+                 "1 probe sets neither timeout nor interval"
+             ]
+    end
+
+    test "tell the timeout of SNMP from that of the other protocols" do
+      yaml = """
+      defaults:
+        interval: 3s
+      credentials: { c: { version: v2c, community: x } }
+      targets:
+        - name: t
+          host: h
+          snmp: { credential: c }
+          probes:
+            - { name: a, protocol: icmp }
+            - { name: b, protocol: snmp, oids: ["1.3"] }
+            - { name: c, protocol: snmp, oids: ["1.3"] }
+      """
+
+      assert messages(yaml) == [
+               "f:2:13: error: defaults.interval: timeout (5s, the built-in default of " <>
+                 "defaults.snmp_timeout) must be shorter than interval (3s); " <>
+                 "2 probes set neither timeout nor interval"
+             ]
+    end
+
+    test "are reported at the probe when it sets one of the values" do
+      yaml = """
+      defaults:
+        timeout: 4s
+      targets:
+        - name: t
+          host: h
+          probes:
+            - { name: a, protocol: icmp, interval: 2s }
+            - { name: b, protocol: icmp, timeout: 90s }
+            - { name: c, protocol: tcp, port: 22, interval: 400ms, timeout: 500ms }
+      """
+
+      assert messages(yaml) == [
+               "f:7:46: error: targets[0].probes[0].interval: timeout (4s, from " <>
+                 "defaults.timeout on line 2) must be shorter than interval (2s)",
+               "f:8:45: error: targets[0].probes[1].timeout: timeout (90s) must be shorter " <>
+                 "than interval (1m, the built-in default of defaults.interval)",
+               "f:9:71: error: targets[0].probes[2].timeout: timeout (500ms) must be " <>
+                 "shorter than interval (400ms)"
+             ]
+    end
+
+    test "a short default interval warns once for the NTP probes" do
+      yaml = """
+      defaults: { interval: 5s }
+      targets:
+        - name: t
+          host: h
+          probes:
+            - { name: a, protocol: udp, service: ntp }
+            - { name: b, protocol: udp, service: ntp }
+            - { name: c, protocol: udp, service: ntp, interval: 6s }
+            - { name: d, protocol: udp, service: dns }
+      """
+
+      assert messages(yaml) == [
+               "f:1:23: warning: defaults.interval: interval is shorter than 8s for 2 NTP " <>
+                 "probes that set no interval; NTP servers you do not run may rate-limit " <>
+                 "or drop the queries",
+               "f:8:59: warning: targets[0].probes[2].interval: interval is shorter than 8s; " <>
+                 "NTP servers you do not run may rate-limit or drop the queries"
+             ]
+    end
+
+    test "a broken defaults section leaves the probes on the built-in defaults" do
+      yaml = """
+      defaults: { interval: abc }
+      targets:
+        - { name: t, host: h, probes: [{ name: a, protocol: icmp }] }
+      """
+
+      assert errors(yaml) == [{"defaults.interval", :invalid_duration}]
     end
   end
 
@@ -516,7 +645,8 @@ defmodule Detchi.Config.ValidatorTest do
 
     test "the warning also comes from a short default interval" do
       yaml = "defaults: { interval: 5s }\n" <> probe("{ name: a, protocol: udp, service: ntp }")
-      assert {:ok, _, [%Issue{reason: :ntp_interval_short}]} = validate(yaml)
+      assert {:ok, _, [%Issue{reason: :ntp_interval_short} = warning]} = validate(yaml)
+      assert Issue.format_path(warning.path) == "defaults.interval"
     end
   end
 
