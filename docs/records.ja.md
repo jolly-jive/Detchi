@@ -94,7 +94,7 @@ Detchi は、1回の測定を JSON の1行として、機器ごと、日ごと�
 
 | `reason` | 場面 | キー | `status` |
 | --- | --- | --- | --- |
-| `errno` | ICMP の詳しいことがない、ソケットの誤り(TCP の RST、手元に経路がない、など) | `errno` | `refused`、`unreachable` |
+| `errno` | ICMP の詳しいことがない、ソケットの誤り(TCP の RST、手元に経路がない、手元のファイアウォールが測定を捨てた、など) | `errno` | `refused`、`unreachable` |
 | `icmp` | ICMP、TCP、UDP の測定に ICMP の誤りが返った | `type`、`code`、`from` | `refused`(Port Unreachable)、`unreachable`(それ以外) |
 | `snmp` | SNMP の応答の `errorStatus` が 0 でない | `error_status`、`error_index` | `error` |
 | `snmp_report` | 応答の代わりに SNMPv3 の report PDU が返った | `oid` | `error` |
@@ -109,7 +109,7 @@ Detchi は、1回の測定を JSON の1行として、機器ごと、日ごと�
 "error":{"reason":"internal"}
 ```
 
-- `errno` は、Erlang が付けた誤りの名前です(`econnrefused`、`ehostunreach`、`enetunreach`、`nxdomain` など)。
+- `errno` は、Erlang が付けた誤りの名前です(`econnrefused`、`ehostunreach`、`enetunreach`、`eperm`、`nxdomain` など)。
 - `icmp` の `type` と `code` は、ICMP のメッセージの番号です。ICMPv4 と ICMPv6 で番号の振り方が違う(Time Exceeded は ICMPv4 で 11、ICMPv6 で 3)ので、`addr` で読み分けてください。Port Unreachable は、ICMPv4 で type 3 code 3、ICMPv6 で type 1 code 4 です。
 - `icmp` の `from` は、ICMP の誤りを返してきたアドレスです。宛先、途中のルーター、ファイアウォール、Detchi のホスト自身のどれもありえます。
 - `snmp` の `error_status` は RFC 3416 の名前(`tooBig`、`genErr` など)です。`error_index` は 1 から数え、設定の `oids` の順を指します。0 はどの varbind も指しません。この行には `varbinds` がありません。
@@ -191,6 +191,14 @@ Detchi は、1回の測定を JSON の1行として、機器ごと、日ごと�
 - 宛先から UDP の応答が何か返れば `ok`。中身は確かめないので、DNS の NXDOMAIN や NTP の Kiss-o'-Death も `ok` です。
 - Port Unreachable が返れば、`icmp` のエラーで `refused`。ファイアウォール(iptables の `REJECT` など)が返すこともあります。誰が返したかは `from` で分かります。
 - `rtt_us` には、サーバーが答えるまでの時間が入ります。
+
+### Detchi のホストのファイアウォール
+
+Detchi のホストやそのコンテナのファイアウォール(nftables や iptables の、出ていくものへの規則)は、測定を出る前に止めることがあります。行は、止め方とプロトコルで変わります。
+
+- ICMP の誤りを返して拒む(`reject`、`REJECT`):ICMP、TCP、UDP のどれも、Detchi のホスト自身からの `icmp` のエラーで `unreachable`。ホストが ICMP の誤りを上限(`net.ipv4.icmp_msgs_per_sec`。既定は毎秒 1000)より速く作ると、IPv4 の ICMP と UDP は、代わりに `errno` が `eperm` で `unreachable` になります。
+- 捨てる(`drop`、`DROP`):ICMPv4 と UDP は、すぐに `errno` が `eperm` で `unreachable`。ICMPv6 と TCP は `timeout` で、宛先が答えないのと区別できません。
+- TCP の RST を返して拒む(`reject with tcp reset`):`errno` が `econnrefused` で `refused`。宛先からの RST と区別できません。
 
 ### SNMP
 

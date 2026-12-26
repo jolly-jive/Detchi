@@ -94,7 +94,7 @@ Examples:
 
 | `reason` | When | Keys | `status` |
 | --- | --- | --- | --- |
-| `errno` | An error of the socket without ICMP details (a TCP RST, no route on the host, and so on) | `errno` | `refused`, `unreachable` |
+| `errno` | An error of the socket without ICMP details (a TCP RST, no route on the host, a firewall on the host that drops the probe, and so on) | `errno` | `refused`, `unreachable` |
 | `icmp` | An ICMP error came back for an ICMP, TCP, or UDP probe | `type`, `code`, `from` | `refused` (Port Unreachable), `unreachable` (the others) |
 | `snmp` | The SNMP answer had a non-zero `errorStatus` | `error_status`, `error_index` | `error` |
 | `snmp_report` | A report PDU of SNMPv3 came back instead of an answer | `oid` | `error` |
@@ -109,7 +109,7 @@ Examples:
 "error":{"reason":"internal"}
 ```
 
-- `errno` is the name Erlang gives the error (`econnrefused`, `ehostunreach`, `enetunreach`, `nxdomain`, and so on).
+- `errno` is the name Erlang gives the error (`econnrefused`, `ehostunreach`, `enetunreach`, `eperm`, `nxdomain`, and so on).
 - `type` and `code` of `icmp` are the numbers of the ICMP message. ICMPv4 and ICMPv6 number them differently (Time Exceeded is 11 in ICMPv4 and 3 in ICMPv6); tell them apart by `addr`. Port Unreachable is type 3 code 3 in ICMPv4, and type 1 code 4 in ICMPv6.
 - `from` of `icmp` is the address that sent the ICMP error: the target, a router on the way, a firewall, or the host of Detchi itself.
 - `error_status` of `snmp` is the name in RFC 3416 (`tooBig`, `genErr`, and so on). `error_index` counts from 1, in the order of `oids` in the config; 0 points at no varbind. These lines have no `varbinds`.
@@ -191,6 +191,14 @@ Examples:
 - `ok` when any UDP answer comes back from the target. The contents are not checked: an NXDOMAIN of DNS or a Kiss-o'-Death of NTP is `ok` too.
 - `refused` with an `icmp` error on Port Unreachable. A firewall (iptables `REJECT`, for example) can send it too; `from` tells who did.
 - `rtt_us` includes the time the server takes to answer.
+
+### A firewall on the host of Detchi
+
+A firewall on the host of Detchi, or in its container (rules of nftables or iptables on what goes out), can stop a probe before it leaves. The line depends on how the rule stops it, and on the protocol:
+
+- Rejected with an ICMP error (`reject`, `REJECT`): `unreachable` with an `icmp` error from the host of Detchi itself, for ICMP, TCP, and UDP alike. If the host makes ICMP errors faster than its limit (`net.ipv4.icmp_msgs_per_sec`, 1000 a second by default), ICMP and UDP over IPv4 give `unreachable` with `errno` `eperm` instead.
+- Dropped (`drop`, `DROP`): ICMPv4 and UDP give `unreachable` with `errno` `eperm`, at once. ICMPv6 and TCP give `timeout`, the same as a target that does not answer.
+- Rejected with a TCP reset (`reject with tcp reset`): `refused` with `errno` `econnrefused`, the same as a RST from the target.
 
 ### SNMP
 

@@ -14,7 +14,9 @@ defmodule Detchi.NetError do
   @origin_icmp 2
   @origin_icmp6 3
 
-  @unreachable [:ehostunreach, :enetunreach, :ehostdown, :enetdown]
+  # eperm: a firewall of this host dropped what was sent (send fails at
+  # once; a TCP SYN is retried instead, and ends as a timeout).
+  @unreachable [:ehostunreach, :enetunreach, :ehostdown, :enetdown, :eperm]
 
   @type icmp_error :: {non_neg_integer(), non_neg_integer(), :inet.ip_address()}
 
@@ -59,8 +61,12 @@ defmodule Detchi.NetError do
   if there is one, or the errno.
 
   An ICMP error the host made itself (a neighbor that does not answer
-  ARP) comes from the local address; `rtt_us` is not an RTT then, and is
-  left out.
+  ARP, a firewall of this host that rejects the packet) comes from the
+  local address; `rtt_us` is not an RTT then, and is left out.
+
+  A send that fails is passed here too: a firewall of this host that
+  rejects the packet makes the send fail with `eperm`, and has put its
+  ICMP error in the error queue by then.
   """
   @spec result(:socket.socket(), atom(), integer(), :inet.ip_address(), non_neg_integer()) ::
           map()

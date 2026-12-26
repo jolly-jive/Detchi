@@ -121,7 +121,9 @@ defmodule Detchi.Udp do
         {:error, errno} -> NetError.result(socket, errno, ts, local, rtt_us)
       end
     else
-      {:error, errno} -> NetError.errno_result(errno, ts)
+      {:error, errno} ->
+        rtt_us = System.monotonic_time(:microsecond) - started
+        NetError.result(socket, errno, ts, local, rtt_us)
     end
   end
 end
