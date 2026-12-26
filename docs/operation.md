@@ -166,15 +166,15 @@ Each release is published on Docker Hub as [`cayenneryo/detchi`](https://hub.doc
 
 | Tag | |
 | --- | --- |
-| `0.2.3` | That release. |
+| `0.2.4` | That release. |
 | `0.2` | The latest release of 0.2. |
 | `latest` | The latest release. |
 
 ```sh
-docker pull cayenneryo/detchi:0.2.3
+docker pull cayenneryo/detchi:0.2.4
 ```
 
-Pin a version (`0.2.3`) rather than `latest`, and upgrade as in [Changing the config, and upgrading](#changing-the-config-and-upgrading): check the config with the new image before switching.
+Pin a version (`0.2.4`) rather than `latest`, and upgrade as in [Changing the config, and upgrading](#changing-the-config-and-upgrading): check the config with the new image before switching.
 
 The image is built from the `Dockerfile` of the repository. To build it yourself:
 
@@ -192,14 +192,14 @@ The image:
 - runs `detchi run` as the user `detchi` (uid 1000, gid 1000);
 - reads the config at `/etc/detchi/detchi.yml`, and writes to `/var/lib/detchi` (the default `data_dir`);
 - has `tzdata`, so `TZ` works;
-- takes the other commands as arguments: `docker run --rm cayenneryo/detchi:0.2.3 --version`.
+- takes the other commands as arguments: `docker run --rm cayenneryo/detchi:0.2.4 --version`.
 
 An example of Compose, with the config and the records in the directory of `compose.yaml`:
 
 ```yaml
 services:
   detchi:
-    image: cayenneryo/detchi:0.2.3   # or detchi, if built yourself
+    image: cayenneryo/detchi:0.2.4   # or detchi, if built yourself
     restart: unless-stopped
     environment:
       TZ: Asia/Tokyo
@@ -260,7 +260,7 @@ Since 0.2.1, the escript sets the limit itself (`+Q 65536`, the default of the V
 To check what a container gets:
 
 ```sh
-docker run --rm --entrypoint sh cayenneryo/detchi:0.2.3 -c 'ulimit -n'
+docker run --rm --entrypoint sh cayenneryo/detchi:0.2.4 -c 'ulimit -n'
 ```
 
 Still, set `ulimits: nofile` and `mem_limit` as in the Compose example: other programs in a container can have the same problem, and a limit on memory keeps one container from taking the host down.
