@@ -3,20 +3,10 @@ defmodule Detchi.HousekeeperTest do
 
   import ExUnit.CaptureLog
 
-  alias Detchi.Config
-  alias Detchi.Config.{Probe, Target}
   alias Detchi.Housekeeper
 
   @moduletag :tmp_dir
   @moduletag :capture_log
-
-  @target %Target{
-    name: "core1",
-    host: "192.0.2.1",
-    address: {192, 0, 2, 1},
-    family: :auto,
-    probes: [%Probe{name: "ping", protocol: :icmp, interval_ms: 60_000, timeout_ms: 1000}]
-  }
 
   @lines ~s({"a":1}\n{"b":2}\n)
   # 2026-10-20T12:00:00Z
@@ -24,15 +14,6 @@ defmodule Detchi.HousekeeperTest do
 
   defp ts(text),
     do: :calendar.rfc3339_to_system_time(String.to_charlist(text), unit: :microsecond)
-
-  defp config(dir, opts),
-    do: %Config{
-      data_dir: dir,
-      retention_days: Keyword.get(opts, :retention_days, 1827),
-      compression: Keyword.get(opts, :compression, :gzip),
-      resolve_interval_ms: 300_000,
-      targets: [@target]
-    }
 
   # The clock of the Housekeeper, set by the test. Returns after the sweep
   # at start is done.
@@ -42,7 +23,10 @@ defmodule Detchi.HousekeeperTest do
 
     opts =
       [
-        config: config(dir, opts),
+        data_dir: dir,
+        retention_days: Keyword.get(opts, :retention_days, 1827),
+        compression: Keyword.get(opts, :compression, :gzip),
+        targets: ["core1"],
         name: nil,
         clock: fn -> :atomics.get(clock, 1) end,
         offset: ~c"+09:00"

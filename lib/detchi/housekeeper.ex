@@ -28,14 +28,16 @@ defmodule Detchi.Housekeeper do
 
   require Logger
 
-  alias Detchi.Config
   alias Detchi.{Record, RecordFiles}
 
   @sweep_interval_ms 24 * 60 * 60 * 1000
   @chunk_size 64 * 1024
 
   @type option ::
-          {:config, Config.t()}
+          {:data_dir, Path.t()}
+          | {:retention_days, pos_integer()}
+          | {:compression, :gzip | :zstd}
+          | {:targets, [String.t()]}
           | {:name, GenServer.name()}
           | {:clock, (-> integer())}
           | {:offset, charlist()}
@@ -46,8 +48,9 @@ defmodule Detchi.Housekeeper do
 
   Options:
 
-    * `:config` (required): the validated config, for `data_dir`,
-      `retention_days`, `compression` and the names of the targets.
+    * `:data_dir`, `:retention_days`, `:compression` (required): as in
+      the config.
+    * `:targets` (required): the names of the targets in the config.
     * `:name`: defaults to `Detchi.Housekeeper`.
     * `:clock`: the wall clock in microseconds. For tests.
     * `:offset`: the UTC offset of the local dates, as
@@ -75,16 +78,14 @@ defmodule Detchi.Housekeeper do
 
   @impl true
   def init(opts) do
-    %Config{} = config = Keyword.fetch!(opts, :config)
-
     # RTTs are timed inside the BEAM; compression must not delay them.
     Process.flag(:priority, :low)
 
     state = %{
-      data_dir: config.data_dir,
-      retention_days: config.retention_days,
-      compression: config.compression,
-      targets: MapSet.new(config.targets, & &1.name),
+      data_dir: Keyword.fetch!(opts, :data_dir),
+      retention_days: Keyword.fetch!(opts, :retention_days),
+      compression: Keyword.fetch!(opts, :compression),
+      targets: MapSet.new(Keyword.fetch!(opts, :targets)),
       clock: Keyword.get(opts, :clock, fn -> System.os_time(:microsecond) end),
       offset: Keyword.get(opts, :offset, ~c""),
       sweep_interval_ms: Keyword.get(opts, :sweep_interval_ms, @sweep_interval_ms)

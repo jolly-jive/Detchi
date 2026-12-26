@@ -201,21 +201,21 @@ defmodule Detchi.Snmp do
     end
   end
 
-  defp security(%Credential{version: :v2c, community: community}) do
+  defp security(%Credential{version: :v2c} = credential) do
     [
       engine_id: @engine_id,
       version: :v2,
       sec_model: :v2c,
-      community: String.to_charlist(community)
+      community: String.to_charlist(Credential.reveal(credential, :community))
     ]
   end
 
-  defp security(%Credential{version: :v3, user: user} = credential) do
+  defp security(%Credential{version: :v3} = credential) do
     [
       engine_id: @unknown_engine_id,
       version: :v3,
       sec_model: :usm,
-      sec_name: :binary.bin_to_list(user),
+      sec_name: :binary.bin_to_list(Credential.reveal(credential, :user)),
       sec_level: Credential.sec_level(credential)
     ]
   end
@@ -345,7 +345,7 @@ defmodule Detchi.Snmp do
   # registered them would fail from then on, with nothing to tell why
   # (docs/basic-design.md, 5). The table of the waiters keeps who did.
   defp usm_user(agent, engine_id, credential) do
-    user = :binary.bin_to_list(credential.user)
+    user = :binary.bin_to_list(Credential.reveal(credential, :user))
     config = usm(credential, engine_id)
     owner = {:usm, engine_id, user}
 
@@ -386,11 +386,14 @@ defmodule Detchi.Snmp do
           [priv: :usmNoPrivProtocol]
 
         priv ->
-          key = key(auth, credential.priv_pass, engine_id)
+          key = key(auth, Credential.reveal(credential, :priv_pass), engine_id)
           [priv: priv_protocol(priv), priv_key: Enum.take(key, 16)]
       end
 
-    [auth: auth_protocol(auth), auth_key: key(auth, credential.auth_pass, engine_id)] ++ priv
+    [
+      auth: auth_protocol(auth),
+      auth_key: key(auth, Credential.reveal(credential, :auth_pass), engine_id)
+    ] ++ priv
   end
 
   defp key(auth, passphrase, engine_id),

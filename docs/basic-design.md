@@ -46,6 +46,9 @@ NexPinger とは**コードを共有しない**(ライブラリ化も、Hex.pm �
 
 - Elixir/OTP で書く。対象は Linux だけ。
 - 要求する OTP は **28 以上**(zstd のため。6.3 節)。
+  - どのコマンドも、始めに OTP の版を確かめる(`Detchi.CLI.main/1`。2026-12-26 に決めた)。28 より古ければ、標準エラー出力に `detchi: Erlang/OTP 28 or later is needed; this is OTP 27` を出し、終了コード 1 で止まる。`run` だけでなく全部のコマンドで行う。古い OTP で `check-config` だけは通る、という中途半端な状態を作らないため。
+  - 確かめる前は、古い OTP でも `run` は起動した。2026-12-26 に、OTP 27(Elixir 1.18、`mix.exs` の要求だけ緩めた写し)でビルドして OTP 27 で動かして確かめた。ビルドは `:zstd` がないという警告だけで通る。`compression: zstd` で動かすと、Housekeeper が最初の圧縮で `:zstd.context/1` がないと落ち、再起動を繰り返して VM が止まる(終了コード 1、`.zst.part` が残る)。圧縮するファイルがなければ、翌日の最初の圧縮までこれが出ない。確かめるようにした版では、どのコマンドも上の文で止まった。
+  - 確かめられるのは、escript が読み込めたときだけ。OTP 29 でビルドした escript を OTP 27 で動かすと、モジュールの読み込みで落ち(`corrupt atom table`、`undefined function nil_escript:main/1`)、`main/1` まで届かない(終了コード 127。2026-12-26 に確かめた)。新しい版でコンパイルしたコードが古い版で読み込めることは、OTP は保証していない。利用者向けの文書には、動かす OTP 以下の版でビルドするように書く。
 - SNMP は OTP 標準の `snmp` アプリケーション(マネージャーの `snmpm`)を使う。v1、v2c、v3 に対応しており、外部の依存が要らない。v2c の get で動くことを確かめた(2026-10-24。5 節)。v3 の get も確かめた(2026-11-17。engine ID の発見と時刻の同期は Detchi が行う。5 節)。
 - 形は **escript**(NexPinger と同じ)。1つのファイル `detchi` に、サブコマンドを持たせる。
   - `detchi run`:サービスとして動き続ける。
@@ -843,6 +846,11 @@ targets:
 - **名前付きの資格情報(プロファイル)**を `credentials` に定義し、機器の `snmp.credential` から名前で参照する(7.2 節)。
 
 - 資格情報を、記録(JSON Lines)、エラーのメッセージ、ログのどこにも出さない。テストで確かめる。
+  - 秘密(community、v3 のユーザー名、`auth_pass`、`priv_pass`)は、それを返す関数(`fn -> secret end`)に包んで持つ(`Detchi.Config.Credential.new/1`。取り出すのは `reveal/2`)。2026-12-26 に決めた。
+    - 理由:それまでは、`Credential` の `Inspect` の実装だけで伏せていた。Logger(Elixir の translator)を通す報告は `inspect` で整形するので伏せられるが、Erlang の `~p` で直に整形すると community がそのまま出た(2026-11-14 と 2026-12-26 に確かめた)。資格情報は、プロセスの状態、子の仕様、例外の中に入り、それを整形するのが Elixir か Erlang かは Detchi が決められない。
+    - 関数なら、`~p` でも `inspect` でも `#Fun<...>` としか出ない。OTP の `ssl` が、パスワードを関数でも受け取るのと同じ手。`==` は中身で比べるので、テストで比べられる。関数はモジュール属性に入れられない(コンパイル時に escape できない)ので、テストでは `Credential.new/1` で作る。
+    - `snmpm` に渡す値(community、鍵)は、`snmpm` が自分の表に持つ。そこは Detchi の手の外。クラッシュダンプには関数の中身も入る(3 節。既定では書かない)。
+  - 資格情報が通る道も減らした(2026-12-26)。Housekeeper には `Config` を丸ごと渡さず、要る4つ(`data_dir`、`retention_days`、`compression`、機器の名前)だけを渡す。Application の環境の `Config` は、`start/2` で読んだら消す。Targets の下(Resolver の `snmpm` への登録、SNMP の Probe)には資格情報が要るので届く。
 - 設定ファイルを人に見せると資格情報も漏れることを、文書に注意として書く。
 - 通信路を平文で流れるもの(v2c の community、v3 のユーザー名、authPriv でなければ値)と、`host` がホスト名なら名前解決の答えを信用してそのアドレスへ community を送ることも、利用者向けの文書(`docs/configuration.md` の「Credentials and safety」)に注意として書く(2026-12-23)。
 

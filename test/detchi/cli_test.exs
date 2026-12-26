@@ -52,6 +52,15 @@ defmodule Detchi.CLITest do
     end
   end
 
+  test "Erlang/OTP 28 or later is needed" do
+    assert CLI.check_otp() == :ok
+    assert CLI.check_otp(~c"28") == :ok
+    assert CLI.check_otp(~c"29") == :ok
+
+    assert CLI.check_otp(~c"27") ==
+             {:error, "Erlang/OTP 28 or later is needed; this is OTP 27"}
+  end
+
   describe "check-config" do
     @describetag :tmp_dir
 

@@ -9,10 +9,19 @@ defmodule Detchi.CLI do
   they hold the heaps of processes, and so the credentials of the config
   (docs/basic-design.md, 3). It is set at run time rather than with
   `-env` in the escript, which would win over the one of the user.
+
+  Every command first checks that Erlang/OTP is 28 or later, as
+  docs/basic-design.md (3) requires: an older one would get through
+  `detchi run`, and fail only when a module it lacks is first called
+  (`zstd`, when the first file is compressed). An escript built on a
+  newer OTP than the one it runs on does not get as far as `main/1`: its
+  modules fail to load.
   """
 
   alias Detchi.CLI.{CheckConfig, Run, Status}
   alias Detchi.Config.Issue
+
+  @min_otp 28
 
   @usage """
   Usage: detchi <command>
@@ -38,7 +47,22 @@ defmodule Detchi.CLI do
     unless System.get_env("ERL_CRASH_DUMP_SECONDS"),
       do: System.put_env("ERL_CRASH_DUMP_SECONDS", "0")
 
-    System.halt(run(argv))
+    case check_otp() do
+      :ok ->
+        System.halt(run(argv))
+
+      {:error, message} ->
+        IO.puts(:stderr, "detchi: #{message}")
+        System.halt(1)
+    end
+  end
+
+  @doc false
+  @spec check_otp(charlist()) :: :ok | {:error, String.t()}
+  def check_otp(release \\ :erlang.system_info(:otp_release)) do
+    if List.to_integer(release) >= @min_otp,
+      do: :ok,
+      else: {:error, "Erlang/OTP #{@min_otp} or later is needed; this is OTP #{release}"}
   end
 
   @doc "Runs a command and returns the exit status."
