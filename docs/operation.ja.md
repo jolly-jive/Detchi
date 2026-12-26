@@ -32,6 +32,8 @@ MIX_ENV=prod mix escript.build   # ./detchi ができる
 
 - ビルドには Elixir 1.19 以上と Erlang/OTP 28 以上が要ります。
 - 動かすには Erlang/OTP 28 以上が要ります。escript は ERTS を含まず、先頭の行が `#! /usr/bin/env escript` なので、`escript` が `PATH` にあること。
+  - どのコマンドも、始めにこれを確かめます。Erlang/OTP が古ければ、標準エラー出力に `detchi: Erlang/OTP 28 or later is needed; this is OTP 27` を出し、終了コード 1 で終わります。
+  - escript は、動かす Erlang/OTP と同じか、それより古い版(28 以上)でビルドしてください。新しい Erlang/OTP でビルドした escript は、古い版ではそもそも読み込めないことがあります。そのときは上の確かめより前に、`undefined function nil_escript:main/1` などのエラーメッセージを出して、終了コード 127 で終わります。
 - `detchi run` には、`/bin/sh` と、`PATH` にある `flock` コマンド(util-linux のもの。Alpine のように BusyBox のものでもよい)も要ります。`data_dir` をロックするためです([起動](#起動)を参照)。
 - Detchi が動くのは Linux だけです。
 

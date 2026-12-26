@@ -32,6 +32,8 @@ MIX_ENV=prod mix escript.build   # writes ./detchi
 
 - Building needs Elixir 1.19 or later and Erlang/OTP 28 or later.
 - Running needs Erlang/OTP 28 or later. The escript does not include ERTS, and its first line is `#! /usr/bin/env escript`, so `escript` must be on `PATH`.
+  - Every command checks this first: on an older Erlang/OTP, it prints `detchi: Erlang/OTP 28 or later is needed; this is OTP 27` to standard error and exits with 1.
+  - Build the escript on the Erlang/OTP that runs it, or an older one (28 or later). An escript built on a newer Erlang/OTP may not load at all on an older one: it then fails before that check, with errors such as `undefined function nil_escript:main/1`, and exits with 127.
 - `detchi run` also needs `/bin/sh` and the `flock` command on `PATH` (from util-linux, or BusyBox as on Alpine), to lock `data_dir` (see [Starting](#starting)).
 - Detchi runs on Linux only.
 

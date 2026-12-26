@@ -161,8 +161,11 @@ defmodule Detchi.Config.Validator do
       case required(m, "version", path, pos, &credential_version/2) do
         {:v2c, []} ->
           case required(m, "community", path, pos, &string/2) do
-            {:invalid, issues} -> {:invalid, issues}
-            {community, []} -> {%Credential{name: name, version: :v2c, community: community}, []}
+            {:invalid, issues} ->
+              {:invalid, issues}
+
+            {community, []} ->
+              {Credential.new(name: name, version: :v2c, community: community), []}
           end
 
         {:v3, []} ->
@@ -196,7 +199,7 @@ defmodule Detchi.Config.Validator do
         needs(m, pos, path, "priv", "auth")
 
     if valid?(fields) and issues == [],
-      do: {struct!(Credential, Map.merge(fields, %{name: name, version: :v3})), []},
+      do: {Credential.new(Map.merge(fields, %{name: name, version: :v3})), []},
       else: {:invalid, issues}
   end
 

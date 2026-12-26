@@ -400,15 +400,12 @@ defmodule Detchi.Config.ValidatorTest do
 
       assert {:ok, config, []} = validate(yaml)
 
-      assert %Credential{
-               version: :v3,
-               user: "detchi",
-               auth: :sha256,
-               auth_pass: "authpass",
-               priv: :aes128,
-               priv_pass: "privpass"
-             } = credential = Enum.at(config.targets, 1).snmp.credential
+      assert %Credential{version: :v3, auth: :sha256, priv: :aes128} =
+               credential = Enum.at(config.targets, 1).snmp.credential
 
+      assert Credential.reveal(credential, :user) == "detchi"
+      assert Credential.reveal(credential, :auth_pass) == "authpass"
+      assert Credential.reveal(credential, :priv_pass) == "privpass"
       assert Credential.sec_level(credential) == :authPriv
     end
 
@@ -453,17 +450,40 @@ defmodule Detchi.Config.ValidatorTest do
     end
 
     test "inspect hides the secrets and the v3 user" do
-      credential = %Credential{
-        name: "ap",
-        version: :v3,
-        user: "s3cr3t-user",
-        auth: :sha,
-        auth_pass: "s3cr3t-auth",
-        priv: :aes128,
-        priv_pass: "s3cr3t-priv"
-      }
+      credential =
+        Credential.new(
+          name: "ap",
+          version: :v3,
+          user: "s3cr3t-user",
+          auth: :sha,
+          auth_pass: "s3cr3t-auth",
+          priv: :aes128,
+          priv_pass: "s3cr3t-priv"
+        )
 
       assert inspect(credential) == "#Detchi.Config.Credential<ap, v3, authPriv, [redacted]>"
+    end
+
+    # A report may print a term with the ~p of Erlang, which does not use
+    # the Inspect of Elixir.
+    test "~p of Erlang shows no secret, in the credential or in a config" do
+      yaml =
+        credentials("""
+          c: { version: v2c, community: "s3cr3t-community" }
+          ap: { version: v3, user: s3cr3t-user, auth: sha, auth_pass: "s3cr3t-auth", priv: aes128, priv_pass: "s3cr3t-priv" }
+        """) <>
+          "  - { name: u, host: h, snmp: { credential: ap }, probes: [{ name: a, protocol: icmp }] }\n" <>
+          "  - { name: v, host: h, snmp: { credential: c }, probes: [{ name: a, protocol: icmp }] }\n"
+
+      assert {:ok, config, []} = validate(yaml)
+      credentials = for %Target{snmp: %{credential: c}} <- config.targets, do: c
+      assert length(credentials) == 2
+
+      for term <- [config | credentials] do
+        text = to_string(:io_lib.format(~c"~p", [term]))
+        assert text =~ "#Fun<"
+        refute text =~ "s3cr3t"
+      end
     end
 
     test "profile names follow the name rule" do

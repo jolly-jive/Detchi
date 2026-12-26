@@ -2,7 +2,7 @@ defmodule Detchi.ConfigTest do
   use ExUnit.Case, async: true
 
   alias Detchi.Config
-  alias Detchi.Config.Issue
+  alias Detchi.Config.{Credential, Issue}
 
   @secret "s3cr3t-community"
 
@@ -83,8 +83,10 @@ defmodule Detchi.ConfigTest do
       assert {:ok, config, []} = Config.load(path)
 
       assert [%{snmp: %{credential: credential}} | _] = config.targets
-      assert credential.community == @secret
+      assert Credential.reveal(credential, :community) == @secret
       refute inspect(config, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
+      # The ~p of Erlang, which does not use the Inspect of Elixir.
+      refute to_string(:io_lib.format(~c"~p", [config])) =~ "s3cr3t"
     end
   end
 end
