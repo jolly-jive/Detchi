@@ -11,7 +11,7 @@
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 -t detchi .
 
-FROM --platform=$BUILDPLATFORM elixir:1.19-otp-28-alpine AS build
+FROM --platform=$BUILDPLATFORM elixir:1.20-otp-28-alpine AS build
 WORKDIR /src
 ENV MIX_ENV=prod
 RUN mix local.hex --force && mix local.rebar --force

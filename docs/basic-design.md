@@ -911,7 +911,7 @@ targets:
   - arm64 のためにランナーで QEMU を使う。escript は BEAM のコードだけ(Detchi にも依存先にも NIF がない)で、アーキテクチャによらないので、ビルドの段は `FROM --platform=$BUILDPLATFORM` でランナーの上で1回だけ動かす。エミュレーションで動くのは、実行の段の `apk add` だけ。
   - 依存に NIF を持つものを足すときは、この前提が崩れる。ビルドの段を `$BUILDPLATFORM` に固定するのをやめること。
   - `mix test` は、`test.yml` が PR と main への push で動かす(2026-12-23 に決めた。それまではワークフローでテストを動かさず、手元だけで動かしていた)。リリースの前に手元でも動かす。
-    - Erlang と Elixir は、Dockerfile のビルドの段と同じ版(OTP 28、Elixir 1.19)。
+    - Erlang と Elixir は、Dockerfile のビルドの段と同じ版(OTP 28、Elixir 1.20)。
     - escript のテスト(`:escript`。既定では除外)も動かす。
     - 外部のネットワークを使うテスト(`:network`)は外す。最初のルーターが Time Exceeded を返すこと、TEST-NET-1 への送信が黙って捨てられることを前提にしていて、ホストされたランナーのネットワークには当てにできないため。手元では既定で動く。
     - ICMP のソケットを使うテスト(`:icmp`)のため、`net.ipv4.ping_group_range` を `0 2147483647` にしてから動かす。
@@ -936,7 +936,7 @@ targets:
     - PLT(Erlang と Elixir の分、依存の分)は `_build/plts` に置く(`mix.exs`)。ワークフローは、OTP と Elixir の版、`mix.lock` をキーにしてキャッシュする。作るのに数分かかるので、解析で警告が出ても PLT は保存されるよう、解析の前に保存する。
 - リポジトリに **`Dockerfile`** を置く(2026-11-16 に決めた)。タグを取ってきて `docker build` すれば、そのまま動かせる。
   - 当初は、利用する側(Koitohan など)の Dockerfile がタグから escript をビルドする想定だった。Raspberry Pi で単独で常時動かすことになり、そのたびに Dockerfile を書く手間をなくすため、Detchi の側に置くことにした。利用する側は、これを使っても、自分で書いてもよい。
-  - 多段のビルド。前の段(`elixir:1.19-otp-28-alpine`)で escript をビルドし、実行の段(`erlang:28-alpine`)へ写す。escript は ERTS を含まないので、素の Alpine では動かない。どちらのイメージも amd64 と arm64 に対応しているので、Raspberry Pi 5 の上でそのままビルドできる(2026-11-16 に、Raspberry Pi 5 でビルドと動作を確かめた。ビルドは土台のイメージがあれば約 20 秒、イメージは約 90MB)。
+  - 多段のビルド。前の段(`elixir:1.20-otp-28-alpine`)で escript をビルドし、実行の段(`erlang:28-alpine`)へ写す。escript は ERTS を含まないので、素の Alpine では動かない。どちらのイメージも amd64 と arm64 に対応しているので、Raspberry Pi 5 の上でそのままビルドできる(2026-11-16 に、Raspberry Pi 5 でビルドと動作を確かめた。ビルドは土台のイメージがあれば約 20 秒、イメージは約 90MB)。
   - 実行の段には `tzdata` を入れる(9.1 節)。
   - ユーザー `detchi`(**uid 1000**、gid 1000)で動かす(9.1 節、9.2 節)。root で起動して降格する形(9.1 節)は Koitohan の流儀なので、必要なら Koitohan の側のイメージで足す。
   - `/var/lib/detchi` を uid 1000 の持ち物で作っておく。名前付きのボリュームを当てたとき、その持ち主が引き継がれる。
@@ -953,7 +953,7 @@ targets:
   - Detchi に影響するセキュリティの修正(OTP、Alpine、Elixir)は、次のリリースを待たない。土台のイメージに修正が入ったことを確かめ、Detchi のパッチ版を上げてリリースする。Detchi が使わない部分の修正(OTP の `ssh` など)は、次のリリースに入ればよい。
   - Elixir と OTP の版は、別々のプルリクエストで上げる。OTP は実行の環境も変わるので、問題が出たときに原因を分けられるようにするため。
     - 使っている版の EOL より前に上げる。EOL を過ぎると、ビルドし直してもセキュリティの修正が入らない。
-    - Elixir 1.19 が対応するのは OTP 28 まで。OTP 29 に上げるときは、先に Elixir を 1.20 以上にする。
+    - Elixir 1.19 が対応するのは OTP 28 までなので、OTP 29 に上げる前に、先に Elixir を 1.20 に上げた(2026-12-27)。
     - OTP を上げるときは、2つの `FROM` を同時に変える。新しい OTP でビルドした escript は、古い OTP では読み込めないことがある(3 節)。
     - `test.yml` の版(`test` と `lint`)と、文書の記述も合わせる。
     - `mix.exs` の `elixir: "~> 1.19"`、`Detchi.CLI` の `@min_otp`、README の「OTP 28 以上」は最低の要件なので、イメージに合わせて上げなくてよい。
