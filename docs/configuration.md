@@ -273,7 +273,7 @@ One SNMP get: one request, with all the OIDs as varbinds of one PDU.
 - Prefer the 64-bit counters (`ifHCInOctets` and so on). The 32-bit `ifInOctets` wraps in about 34 seconds at 1 Gbps.
 - A request larger than the agent accepts is dropped by the agent without an answer, and is recorded as a `timeout`, not `tooBig`. If a probe with many OIDs always times out, split it.
 - An agent that is not there, a closed port, and a wrong community all look the same: a `timeout`.
-- With v3, a wrong user or passphrase is an `error` with an `snmp_report` (see [records](records.md#errors)), as the agent answers with a report. A device that does not do v3 gives a `timeout`.
+- With v3, a wrong `user` or `auth_pass` is an `error` with an `snmp_report` (see [records](records.md#errors)), as the agent answers with a report. A wrong `priv_pass` is an `snmp_report` or a `timeout`, depending on the agent: some, such as net-snmp, drop the request without an answer. A device that does not do v3 gives a `timeout` as well. If a v3 probe always times out, check `priv_pass` too.
 
 #### v3
 

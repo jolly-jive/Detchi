@@ -273,7 +273,7 @@ SNMP の get を1回行います。1回の要求で、すべての OID を1つ�
 - 64 ビットのカウンター(`ifHCInOctets` など)を勧めます。32 ビットの `ifInOctets` は、1Gbps で約 34 秒で一周します。
 - エージェントが受け付けられるより大きい要求は、エージェントが応答せずに捨てるので、`tooBig` ではなく `timeout` として記録されます。OID の多い測定がいつも `timeout` になるなら、分けてください。
 - エージェントがいない、ポートが閉じている、community が誤っている、のどれも同じく `timeout` になります。
-- v3 では、ユーザー名やパスフレーズが誤っていると、`snmp_report` の `error` になります([記録](records.ja.md#エラー)を参照)。エージェントが report を返すためです。v3 に対応していない機器では `timeout` になります。
+- v3 では、`user` か `auth_pass` が誤っていると、`snmp_report` の `error` になります([記録](records.ja.md#エラー)を参照)。エージェントが report を返すためです。`priv_pass` が誤っているときは、エージェントによって `snmp_report` か `timeout` になります。net-snmp のように、応答せずに要求を捨てるエージェントがあるためです。v3 に対応していない機器でも `timeout` になります。v3 の測定がいつも `timeout` になるなら、`priv_pass` も確かめてください。
 
 #### v3
 
