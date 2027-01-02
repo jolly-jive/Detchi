@@ -464,7 +464,8 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
       - OTP の `snmpa`(SHA-1 と AES-128):ほぼ毎回、`usmStatsDecryptionErrors` の report を返す。復号の直後に、先頭が SEQUENCE の形かだけを調べるため。壊れた中身がたまたまその形に見えると、net-snmp と同じく捨てて `timeout` になる(4000 回のうち 6 回)。テストは、`timeout` なら測り直す。
       - net-snmp 5.9.5.2(SHA-256 と AES-128。Koitohan のスモークテスト):report を返さずに捨て、毎回 `timeout` になる。`snmpd` のデバッグログには `security service 3 error parsing ScopedPDU` が出る。`usmStatsDecryptionErrors` は 0 のままで、`snmpInASNParseErrs` が要求のたびに 1 ずつ増える。
       - 理由:認証は `auth_pass` の鍵で通る。AES-CFB には詰め物も完全性の確認もないので、誤った鍵でも復号そのものは失敗せず、壊れた ScopedPDU になる。その解析の失敗を、復号の誤りとして report で返すか、壊れたメッセージとして捨てるかが、エージェントで違う。
-      - DES と、ほかのエージェント(Cisco など)では確かめていない。
+      - Cisco IOS XE 17.18.2(IOL。SHA-512 と AES-128):ルーター2台で、14 回ずつすべて `timeout` になった。同時に正しい `priv_pass` で測ったほうは、29 回のうち 28 回が `ok`。機器のログとカウンタは見ていない。
+      - DES と、ほかのエージェントでは確かめていない。
 
 ## 6. 記録
 
