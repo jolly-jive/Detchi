@@ -61,6 +61,7 @@ defmodule Detchi.SnmpTest do
   @usm_stats_unknown_user_names [1, 3, 6, 1, 6, 3, 15, 1, 1, 3, 0]
   @usm_stats_unknown_engine_ids [1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0]
   @usm_stats_wrong_digests [1, 3, 6, 1, 6, 3, 15, 1, 1, 5, 0]
+  @usm_stats_decryption_errors [1, 3, 6, 1, 6, 3, 15, 1, 1, 6, 0]
 
   @sys_descr [1, 3, 6, 1, 2, 1, 1, 1, 0]
   @sys_uptime [1, 3, 6, 1, 2, 1, 1, 3, 0]
@@ -154,7 +155,7 @@ defmodule Detchi.SnmpTest do
       Enum.map(
         [@auth_priv, @auth_no_priv, @no_auth_no_priv, @md5_des],
         &String.to_charlist(&1[:user])
-      ) ++ [String.to_charlist(@user <> "-wk")]
+      ) ++ Enum.map(["-wk", "-wp"], &String.to_charlist(@user <> &1))
 
     :ok =
       :snmpa_conf.write_vacm_config(
@@ -179,7 +180,7 @@ defmodule Detchi.SnmpTest do
 
     {auth, auth_key, priv, priv_key} =
       case to_string(user) do
-        name when name in [@user, @user <> "-wk"] ->
+        name when name in [@user, @user <> "-wk", @user <> "-wp"] ->
           {:usmHMACSHAAuthProtocol, key.(:sha, @auth_pass), :usmAesCfb128Protocol,
            Enum.take(key.(:sha, @priv_pass), 16)}
 
@@ -378,6 +379,23 @@ defmodule Detchi.SnmpTest do
                 result} = v3(ctx, credential)
 
       assert result.snmp == %{version: :v3, op: :get}
+    end
+
+    # Of snmpa: other agents, such as net-snmp, drop the request, which
+    # times out. So does snmpa about once in 700 requests, when the garbage
+    # happens to look like a scoped PDU, hence the tries
+    # (docs/basic-design.md, 5).
+    test "a wrong privacy key is an snmp_report, when the agent sends one", ctx do
+      credential =
+        cred(@auth_priv, name: "wp", user: @user <> "-wp", priv_pass: "wr0ng-priv-pass")
+
+      result =
+        Enum.reduce_while(1..5, nil, fn _, _ ->
+          {_, result} = v3(ctx, credential)
+          {if(result.status == :timeout, do: :cont, else: :halt), result}
+        end)
+
+      assert %{status: :error, error: {:snmp_report, @usm_stats_decryption_errors}} = result
     end
 
     test "an unknown user is an snmp_report, at every security level", ctx do

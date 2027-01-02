@@ -460,6 +460,11 @@ NexPinger(`lib/nexpinger/prober.ex`)は `:gen_tcp.connect/4` でつなぎ、つ�
     - `snmpm` の内部の `snmpm_config:set_usm_eboots/2` などで写しを直接書く案は、文書にない API なので採らなかった。テストで、機器の再起動を真似るのにだけ使う。
   - RTT:ループバックで、authPriv の get が 0.4〜0.6ms(v2c は 0.3〜1.1ms)。認証と暗号の計算の分は目立たない。
   - 確かめた report の OID:`usmStatsUnknownEngineIDs`(engine ID の誤り)、`usmStatsUnknownUserNames`(ユーザー名の誤り)、`usmStatsWrongDigests`(認証の鍵の誤り)、`usmStatsDecryptionErrors`(暗号の鍵の誤り)、`usmStatsNotInTimeWindows`。どれも `varbinds` の先頭の OID を `snmp_report` の `oid` に書く。
+    - **`priv_pass` だけの誤りは、エージェントによって `snmp_report` か `timeout` になる**(2027-01-02 に確かめた)。report が来なければ、Detchi にはほかの `timeout` と区別できない。
+      - OTP の `snmpa`(SHA-1 と AES-128):ほぼ毎回、`usmStatsDecryptionErrors` の report を返す。復号の直後に、先頭が SEQUENCE の形かだけを調べるため。壊れた中身がたまたまその形に見えると、net-snmp と同じく捨てて `timeout` になる(4000 回のうち 6 回)。テストは、`timeout` なら測り直す。
+      - net-snmp 5.9.5.2(SHA-256 と AES-128。Koitohan のスモークテスト):report を返さずに捨て、毎回 `timeout` になる。`snmpd` のデバッグログには `security service 3 error parsing ScopedPDU` が出る。`usmStatsDecryptionErrors` は 0 のままで、`snmpInASNParseErrs` が要求のたびに 1 ずつ増える。
+      - 理由:認証は `auth_pass` の鍵で通る。AES-CFB には詰め物も完全性の確認もないので、誤った鍵でも復号そのものは失敗せず、壊れた ScopedPDU になる。その解析の失敗を、復号の誤りとして report で返すか、壊れたメッセージとして捨てるかが、エージェントで違う。
+      - DES と、ほかのエージェント(Cisco など)では確かめていない。
 
 ## 6. 記録
 

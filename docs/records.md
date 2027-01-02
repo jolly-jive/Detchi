@@ -216,7 +216,7 @@ A firewall on the host of Detchi, or in its container (rules of nftables or ipta
   | `1.3.6.1.6.3.15.1.1.3.0` | `usmStatsUnknownUserNames` | A wrong `user`. |
   | `1.3.6.1.6.3.15.1.1.4.0` | `usmStatsUnknownEngineIDs` | The engine ID of the agent changed. The next request finds the new one. |
   | `1.3.6.1.6.3.15.1.1.5.0` | `usmStatsWrongDigests` | A wrong `auth` or `auth_pass`. |
-  | `1.3.6.1.6.3.15.1.1.6.0` | `usmStatsDecryptionErrors` | A wrong `priv_pass`. |
+  | `1.3.6.1.6.3.15.1.1.6.0` | `usmStatsDecryptionErrors` | A wrong `priv_pass`. Some agents, such as net-snmp, send no report for it, and the line is a `timeout`. |
 
 ### All protocols
 

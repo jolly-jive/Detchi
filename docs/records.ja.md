@@ -216,7 +216,7 @@ Detchi のホストやそのコンテナのファイアウォール(nftables や
   | `1.3.6.1.6.3.15.1.1.3.0` | `usmStatsUnknownUserNames` | `user` の誤り。 |
   | `1.3.6.1.6.3.15.1.1.4.0` | `usmStatsUnknownEngineIDs` | エージェントの engine ID が変わった。次の要求で新しいものを調べます。 |
   | `1.3.6.1.6.3.15.1.1.5.0` | `usmStatsWrongDigests` | `auth` か `auth_pass` の誤り。 |
-  | `1.3.6.1.6.3.15.1.1.6.0` | `usmStatsDecryptionErrors` | `priv_pass` の誤り。 |
+  | `1.3.6.1.6.3.15.1.1.6.0` | `usmStatsDecryptionErrors` | `priv_pass` の誤り。net-snmp のように report を返さないエージェントもあり、そのときは `timeout` の行になります。 |
 
 ### どのプロトコルでも
 
